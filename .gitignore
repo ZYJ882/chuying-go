@@ -64,3 +64,11 @@ Thumbs.db
 # Webdev artifacts (checkpoint zips, migrations, etc.)
 .webdev/
 .project-config.json
+
+# Local environment secrets
+.env
+.env.*
+!.env.example
+
+# Local benchmark and build diagnostics
+/ai-benchmark-v1.2-output.json

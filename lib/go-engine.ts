@@ -258,23 +258,70 @@ function candidateScore(game: GoGame, point: Point) {
   return attempt.captured * 32 + enemyAtari * 12 + friendly * 4 + Math.min(liberties, 6) * 1.8 + centerBonus;
 }
 
-export function chooseAIMove(game: GoGame, difficulty: Difficulty): Point | null {
-  const candidates: Array<{ point: Point; score: number }> = [];
+function strategicPoints(boardSize: number) {
+  const center = Math.floor((boardSize - 1) / 2);
+  const cornerOffset = boardSize >= 13 ? 3 : 2;
+  return [
+    { row: center, col: center },
+    { row: cornerOffset, col: cornerOffset },
+    { row: cornerOffset, col: boardSize - 1 - cornerOffset },
+    { row: boardSize - 1 - cornerOffset, col: cornerOffset },
+    { row: boardSize - 1 - cornerOffset, col: boardSize - 1 - cornerOffset },
+  ];
+}
+
+/**
+ * AI does not need to evaluate every empty point on a large board. Legal moves
+ * around existing stones contain tactical responses, while the center and star
+ * areas supply sensible opening candidates. The exhaustive fallback preserves
+ * correctness when a deliberately sparse candidate set has no legal move.
+ */
+function buildAICandidates(game: GoGame) {
+  const candidates = new Map<string, Point>();
+  const add = (row: number, col: number) => {
+    if (inBounds(game.boardSize, row, col) && game.board[row][col] === EMPTY) {
+      candidates.set(`${row}:${col}`, { row, col });
+    }
+  };
+
+  strategicPoints(game.boardSize).forEach((point) => add(point.row, point.col));
   for (let row = 0; row < game.boardSize; row += 1) {
     for (let col = 0; col < game.boardSize; col += 1) {
-      const point = { row, col };
-      const score = candidateScore(game, point);
-      if (Number.isFinite(score)) candidates.push({ point, score });
+      if (game.board[row][col] === EMPTY) continue;
+      for (let rowOffset = -2; rowOffset <= 2; rowOffset += 1) {
+        for (let colOffset = -2; colOffset <= 2; colOffset += 1) {
+          if (Math.abs(rowOffset) + Math.abs(colOffset) <= 2) add(row + rowOffset, col + colOffset);
+        }
+      }
     }
   }
+  return [...candidates.values()];
+}
+
+function scoreAICandidatePoints(game: GoGame, points: Point[]) {
+  return points
+    .map((point) => ({ point, score: candidateScore(game, point) }))
+    .filter((candidate) => Number.isFinite(candidate.score))
+    .sort((a, b) => b.score - a.score);
+}
+
+export function chooseAIMove(game: GoGame, difficulty: Difficulty): Point | null {
+  let candidates = scoreAICandidatePoints(game, buildAICandidates(game));
+  if (!candidates.length) {
+    const everyEmptyPoint: Point[] = [];
+    for (let row = 0; row < game.boardSize; row += 1) {
+      for (let col = 0; col < game.boardSize; col += 1) {
+        if (game.board[row][col] === EMPTY) everyEmptyPoint.push({ row, col });
+      }
+    }
+    candidates = scoreAICandidatePoints(game, everyEmptyPoint);
+  }
   if (!candidates.length) return null;
-  candidates.sort((a, b) => b.score - a.score);
 
   if (difficulty === "master") return candidates[0].point;
-  const poolSize = difficulty === "intermediate" ? Math.min(4, candidates.length) : Math.min(12, candidates.length);
+  const poolSize = difficulty === "intermediate" ? Math.min(4, candidates.length) : Math.min(10, candidates.length);
   const weighted = candidates.slice(0, poolSize);
-  // Lower bias spreads beginner choices across more candidates; intermediate is more greedy.
-  const bias = difficulty === "intermediate" ? 0.9 : 0.35;
+  const bias = difficulty === "intermediate" ? 0.9 : 0.32;
   const weights = weighted.map((candidate, index) => Math.exp(-(index * bias)));
   const total = weights.reduce((sum, value) => sum + value, 0);
   let cursor = Math.random() * total;

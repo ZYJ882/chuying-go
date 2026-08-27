@@ -102,18 +102,28 @@ function leaveCurrentRoom(socket: Socket, rooms: Map<string, LanRoom>, reserveSe
   if (!code) return;
   const room = rooms.get(code);
   if (room) {
-    if (room.black.socketId === socket.id) {
+    const leftBlack = room.black.socketId === socket.id;
+    const leftWhite = room.white.socketId === socket.id;
+    if (leftBlack) {
       room.black.socketId = null;
       room.black.connected = false;
       if (!reserveSeat) room.black.resumeToken = null;
     }
-    if (room.white.socketId === socket.id) {
+    if (leftWhite) {
       room.white.socketId = null;
       room.white.connected = false;
       if (!reserveSeat) room.white.resumeToken = null;
     }
+    // Leaving before the first move returns a pending room to a safe waiting state.
+    if (!reserveSeat && room.phase === "guessing" && (leftBlack || leftWhite)) {
+      room.phase = "waiting";
+      room.heldStoneCount = null;
+      room.guestGuess = null;
+      room.guestWonGuess = null;
+    }
     room.updatedAt = Date.now();
-    socket.to(code).emit("room:state", roomState(room));
+    if (!room.black.resumeToken && !room.white.resumeToken) rooms.delete(code);
+    else socket.to(code).emit("room:state", roomState(room));
   }
   socket.leave(code);
   delete socket.data.lanRoomCode;
@@ -187,6 +197,10 @@ export function registerLanGameServer(httpServer: HttpServer) {
       }
       if (room.phase !== "waiting") {
         socket.emit("room:error", { message: "该房间已开始猜先或对局，暂不能加入。" });
+        return;
+      }
+      if (!room.black.connected || !room.black.resumeToken) {
+        socket.emit("room:error", { message: "房主已离线或离开，请让房主重新创建房间。" });
         return;
       }
       if (room.white.connected || room.white.resumeToken) {

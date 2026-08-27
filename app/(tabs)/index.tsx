@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 
 import { GoBoard } from "@/components/go-board";
@@ -36,10 +36,15 @@ function positionLabel(point: Point | null, size: number) {
   return `${column}${size - point.row}`;
 }
 
-export default function HomeScreen() {
+function useAppStyles() {
   const colors = useColors();
   const { colorScheme, setColorScheme } = useThemeContext();
-  const styles = makeStyles(colors, colorScheme === "dark");
+  const styles = useMemo(() => makeStyles(colors, colorScheme === "dark"), [colors, colorScheme]);
+  return { colors, colorScheme, setColorScheme, styles };
+}
+
+export default function HomeScreen() {
+  const { colors, colorScheme, setColorScheme, styles } = useAppStyles();
   const [screen, setScreen] = useState<"home" | "game">("home");
   const [game, setGame] = useState<GoGame>(() => createGame(9));
   const [boardSize, setBoardSize] = useState(9);
@@ -61,6 +66,7 @@ export default function HomeScreen() {
   const [lanConnection, setLanConnection] = useState<LanConnectionStatus>("idle");
   const [lanRoom, setLanRoom] = useState<LanRoomState | null>(null);
   const [lanStone, setLanStone] = useState<Stone | null>(null);
+  const lanStoneRef = useRef<Stone | null>(null);
   const recordedRef = useRef(false);
   const aiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lanClientRef = useRef<LanGameClient | null>(null);
@@ -144,10 +150,12 @@ export default function HomeScreen() {
     pendingLanActionRef.current = null;
     setLanRoom(null);
     setLanStone(null);
+    lanStoneRef.current = null;
     setLanConnection("idle");
   };
 
   const describeLanRoom = (room: LanRoomState, stone: Stone | null) => {
+    if (room.phase === "waiting" && !room.players.blackConnected) return "房主已离开或离线，请返回首页后重新建房";
     if (room.phase === "waiting") return `房间 ${room.code} 已创建，等待对手加入`;
     if (room.phase === "guessing") return stone === WHITE ? "房主已握子，请猜单双决定先后手" : "对手正在猜先，猜中者执黑先行";
     if (room.phase === "playing") return stone ? `猜先完成：你执${stoneLabel(stone)}${stone === BLACK ? "，先行" : "，后行"}` : "猜先完成，正在确认执子";
@@ -185,6 +193,7 @@ export default function HomeScreen() {
           pendingLanActionRef.current = null;
           setLanRoom(room);
           setLanStone(stone);
+          lanStoneRef.current = stone;
           setGame({ ...room.game, history: [] });
           setGameMode("lan");
           setShowLanSetup(false);
@@ -199,7 +208,7 @@ export default function HomeScreen() {
             setStatusNote("对局结束，双方连续停一手");
             setShowResult(true);
           } else {
-            setStatusNote(describeLanRoom(room, lanStone));
+            setStatusNote(describeLanRoom(room, lanStoneRef.current));
           }
         },
         onError: (message) => {
@@ -369,33 +378,33 @@ export default function HomeScreen() {
 }
 
 function StatCard({ value, label, icon, compact = false }: { value: string; label: string; icon: React.ComponentProps<typeof MaterialIcons>["name"]; compact?: boolean }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   return <View style={styles.statCard}><MaterialIcons name={icon} size={18} color={colors.muted} /><Text numberOfLines={1} style={[styles.statValue, compact && styles.statValueCompact]}>{value}</Text><Text style={styles.statLabel}>{label}</Text></View>;
 }
 
 function PlayerBadge({ name, stone, active, thinking = false, capture, right = false }: { name: string; stone: Stone; active: boolean; thinking?: boolean; capture: number; right?: boolean }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   return <View style={[styles.playerBadge, right && styles.playerBadgeRight]}><View style={[styles.playerStone, { backgroundColor: stone === BLACK ? "#101713" : "#FFFDF7", borderColor: stone === BLACK ? "#101713" : colors.border }, active && styles.activeStone]} /><View><Text style={styles.playerName}>{name}{thinking ? " · 思考中" : ""}</Text><Text style={styles.captureText}>提子 {capture}</Text></View></View>;
 }
 
 function ActionButton({ icon, label, onPress, disabled, accent = false }: { icon: React.ComponentProps<typeof MaterialIcons>["name"]; label: string; onPress: () => void; disabled: boolean; accent?: boolean }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.actionButton, accent && styles.actionButtonAccent, disabled && styles.actionButtonDisabled, pressed && !disabled && styles.buttonPressed]}><MaterialIcons name={icon} size={21} color={accent ? colors.background : colors.foreground} /><Text style={[styles.actionLabel, accent && styles.actionLabelAccent]}>{label}</Text></Pressable>;
 }
 
 function SetupModal({ visible, boardSize, setBoardSize, difficulty, setDifficulty, playerColor, setPlayerColor, onClose, onStart }: { visible: boolean; boardSize: number; setBoardSize: (value: number) => void; difficulty: Difficulty; setDifficulty: (value: Difficulty) => void; playerColor: PlayerColor; setPlayerColor: (value: PlayerColor) => void; onClose: () => void; onStart: () => void }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   return <Sheet visible={visible} onClose={onClose} title="新的一局" subtitle="选择棋盘、难度与执子"><Text style={styles.fieldLabel}>棋盘大小</Text><View style={styles.optionRow}>{[9, 13, 19].map((size) => <Choice key={size} label={`${size} 路`} selected={boardSize === size} onPress={() => { setBoardSize(size); haptic.light(); }} />)}</View><Text style={styles.fieldLabel}>AI 难度</Text><View style={styles.difficultyStack}>{(Object.keys(difficultyLabels) as Difficulty[]).map((level) => <Pressable key={level} accessibilityRole="button" onPress={() => { setDifficulty(level); haptic.light(); }} style={({ pressed }) => [styles.difficultyOption, difficulty === level && styles.difficultyOptionSelected, pressed && styles.buttonPressed]}><View style={styles.difficultyCopy}><Text style={styles.difficultyName}>{difficultyLabels[level]}</Text><Text style={styles.difficultyDesc}>{difficultyDescription[level]}</Text></View>{difficulty === level && <MaterialIcons name="check-circle" size={21} color={colors.primary} />}</Pressable>)}</View><Text style={styles.fieldLabel}>你的执子</Text><View style={styles.optionRow}><Choice label="执黑 · 先行" selected={playerColor === "black"} onPress={() => setPlayerColor("black")} /><Choice label="执白 · 后行" selected={playerColor === "white"} onPress={() => setPlayerColor("white")} /></View><Pressable accessibilityRole="button" onPress={onStart} style={({ pressed }) => [styles.primaryButton, styles.sheetAction, pressed && styles.buttonPressed]}><Text style={styles.primaryButtonText}>落座开局</Text><MaterialIcons name="arrow-forward" color={colors.background} size={20} /></Pressable></Sheet>;
 }
 
 function LanSetupModal({ visible, mode, serverUrl, roomCode, boardSize, connection, onChangeMode, onChangeServerUrl, onChangeRoomCode, onChangeBoardSize, onClose, onStart }: { visible: boolean; mode: "host" | "join"; serverUrl: string; roomCode: string; boardSize: number; connection: LanConnectionStatus; onChangeMode: (value: "host" | "join") => void; onChangeServerUrl: (value: string) => void; onChangeRoomCode: (value: string) => void; onChangeBoardSize: (value: number) => void; onClose: () => void; onStart: () => void }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   const connecting = connection === "connecting";
   return <Sheet visible={visible} onClose={onClose} closeDisabled={connecting} title="局域网对战" subtitle="双方连同一台电脑服务端，猜先决定黑白"><Text style={styles.fieldLabel}>连接方式</Text><View style={styles.optionRow}><Choice label="创建房间" selected={mode === "host"} onPress={() => onChangeMode("host")} /><Choice label="加入房间" selected={mode === "join"} onPress={() => onChangeMode("join")} /></View><Text style={styles.fieldLabel}>局域网服务器地址</Text><TextInput accessibilityLabel="局域网服务器地址" value={serverUrl} onChangeText={onChangeServerUrl} editable={!connecting} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="例如 192.168.1.20:3000" placeholderTextColor={colors.muted} style={styles.textInput} /><Text style={styles.inputHint}>先在一台电脑运行局域网服务端；手机与电脑须连接同一可信 Wi‑Fi。可只输入 IP:端口，系统会自动补全 http://。</Text>{mode === "host" ? <><Text style={styles.fieldLabel}>棋盘大小</Text><View style={styles.optionRow}>{[9, 13, 19].map((size) => <Choice key={size} label={`${size} 路`} selected={boardSize === size} onPress={() => onChangeBoardSize(size)} />)}</View></> : <><Text style={styles.fieldLabel}>房间号</Text><TextInput accessibilityLabel="房间号" value={roomCode} onChangeText={(value) => onChangeRoomCode(value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} editable={!connecting} autoCapitalize="characters" autoCorrect={false} placeholder="输入 6 位房间号" placeholderTextColor={colors.muted} maxLength={6} style={[styles.textInput, styles.roomCodeInput]} /></>}<Pressable accessibilityRole="button" disabled={connecting} onPress={onStart} style={({ pressed }) => [styles.primaryButton, styles.sheetAction, connecting && styles.actionButtonDisabled, pressed && !connecting && styles.buttonPressed]}><MaterialIcons name={mode === "host" ? "add-circle-outline" : "login"} color={colors.background} size={20} /><Text style={styles.primaryButtonText}>{connecting ? "连接中…" : mode === "host" ? "创建局域网房间" : "加入房间"}</Text></Pressable></Sheet>;
 }
 
 function HomeSettingsModal({ visible, difficulty, setDifficulty, showCoordinates, setShowCoordinates, colorScheme, setColorScheme, onClose }: { visible: boolean; difficulty: Difficulty; setDifficulty: (value: Difficulty) => void; showCoordinates: boolean; setShowCoordinates: (value: boolean) => void; colorScheme: "light" | "dark"; setColorScheme: (value: "light" | "dark") => void; onClose: () => void }) {
-  const colors = useColors(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   const [page, setPage] = useState<"settings" | "go" | "app">("settings");
   useEffect(() => { if (!visible) setPage("settings"); }, [visible]);
   const title = page === "go" ? "围棋规则" : page === "app" ? "软件规则" : "设置";
@@ -404,14 +413,14 @@ function HomeSettingsModal({ visible, difficulty, setDifficulty, showCoordinates
 }
 
 function GameSettingsModal({ visible, difficulty, setDifficulty, showCoordinates, setShowCoordinates, isLan, onClose, onLeave }: { visible: boolean; difficulty: Difficulty; setDifficulty: (value: Difficulty) => void; showCoordinates: boolean; setShowCoordinates: (value: boolean) => void; isLan: boolean; onClose: () => void; onLeave: () => void }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   const [showRules, setShowRules] = useState(false);
   useEffect(() => { if (!visible) setShowRules(false); }, [visible]);
   return <Sheet visible={visible} onClose={onClose} title={showRules ? "围棋规则" : "对局设置"} subtitle={showRules ? "落子前可随时查阅" : isLan ? "局域网落子由服务器权威判定" : "难度变更将从下一手 AI 开始生效"}>{showRules ? <RulesPage page="go" onBack={() => setShowRules(false)} /> : <>{!isLan && <><Text style={styles.fieldLabel}>AI 难度</Text><View style={styles.optionRow}>{(Object.keys(difficultyLabels) as Difficulty[]).map((level) => <Choice key={level} label={difficultyLabels[level]} selected={difficulty === level} onPress={() => { setDifficulty(level); haptic.light(); }} />)}</View></>}<View style={styles.settingLine}><View style={styles.settingCopy}><Text style={styles.settingTitle}>显示坐标</Text><Text style={styles.settingDetail}>在棋盘边缘显示列、行坐标</Text></View><Switch value={showCoordinates} onValueChange={(value) => { setShowCoordinates(value); haptic.light(); }} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} /></View><RuleEntry icon="rule" title="围棋规则" description="查看落子、提子、打劫与终局说明" onPress={() => setShowRules(true)} /><Pressable accessibilityRole="button" onPress={onLeave} style={({ pressed }) => [styles.leaveButton, pressed && styles.buttonPressed]}><MaterialIcons name="logout" size={19} color={colors.error} /><Text style={styles.leaveButtonText}>{isLan ? "离开房间" : "返回首页"}</Text></Pressable></>}</Sheet>;
 }
 
 function RulesPage({ page, onBack }: { page: "go" | "app"; onBack: () => void }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   const goRules = [["黑先白后", "黑方先落子；双方轮流在棋盘交叉点落一子。"], ["提子", "一块相连棋子没有任何气时会被提走。"], ["禁入与打劫", "不能下在使己方无气的位置；不能立即还原刚刚出现的局面。"], ["终局与数子", "双方连续停一手即终局；本应用按棋子与围空合计，白方贴 6.5 目。"]];
   const appRules = [["AI 难度", "入门、进阶、策略均使用本地启发式 AI，难度只影响电脑落子的选择倾向。"], ["局域网服务", "创建和加入房间前，需在一台电脑运行服务端，并在手机中填入该电脑的局域网 IP 与端口。"], ["模拟猜先", "房主创建后系统随机模拟握子数，加入者猜单或双。猜中者执黑先行，结果由服务端统一确认。"], ["对局同步", "局域网中的落子、停一手和胜负均由服务端判定；断线重连时会尝试恢复原座位。"]];
   const rules = page === "go" ? goRules : appRules;
@@ -419,35 +428,37 @@ function RulesPage({ page, onBack }: { page: "go" | "app"; onBack: () => void })
 }
 
 function RuleEntry({ icon, title, description, onPress }: { icon: React.ComponentProps<typeof MaterialIcons>["name"]; title: string; description: string; onPress: () => void }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   return <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.ruleEntry, pressed && styles.buttonPressed]}><View style={styles.ruleEntryIcon}><MaterialIcons name={icon} color={colors.primary} size={20} /></View><View style={styles.ruleEntryCopy}><Text style={styles.ruleEntryTitle}>{title}</Text><Text style={styles.ruleEntryText}>{description}</Text></View><MaterialIcons name="chevron-right" color={colors.muted} size={22} /></Pressable>;
 }
 
 function LanLobbyCard({ room, stone, onGuess }: { room: LanRoomState; stone: Stone | null; onGuess: (choice: GuessChoice) => void }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
+  if (room.phase === "waiting" && !room.players.blackConnected) return <View style={styles.lobbyCard}><MaterialIcons name="wifi-off" color={colors.error} size={22} /><View style={styles.lobbyCopy}><Text style={styles.lobbyTitle}>房主已离开</Text><Text style={styles.lobbyText}>此房间无法继续，请返回首页后重新创建或加入房间。</Text></View></View>;
   if (room.phase === "waiting") return <View style={styles.lobbyCard}><MaterialIcons name="hourglass-top" color={colors.warning} size={22} /><View style={styles.lobbyCopy}><Text style={styles.lobbyTitle}>等待对手加入</Text><Text style={styles.lobbyText}>房间号 {room.code}。请将房间号和服务端地址发送给对手。</Text></View></View>;
+  if (room.phase === "guessing" && !room.players.blackConnected) return <View style={styles.lobbyCard}><MaterialIcons name="wifi-off" color={colors.error} size={22} /><View style={styles.lobbyCopy}><Text style={styles.lobbyTitle}>房主已离线</Text><Text style={styles.lobbyText}>请等待房主恢复连接，或返回首页后重新建房。</Text></View></View>;
   if (room.phase === "guessing" && stone === WHITE) return <View style={styles.lobbyCard}><MaterialIcons name="casino" color={colors.primary} size={22} /><View style={styles.lobbyCopy}><Text style={styles.lobbyTitle}>模拟猜先</Text><Text style={styles.lobbyText}>房主已随机握子，请猜其中棋子的单双数；猜中者执黑先行。</Text><View style={styles.guessRow}><Pressable accessibilityRole="button" onPress={() => onGuess("odd")} style={({ pressed }) => [styles.guessButton, pressed && styles.buttonPressed]}><Text style={styles.guessButtonText}>猜单</Text></Pressable><Pressable accessibilityRole="button" onPress={() => onGuess("even")} style={({ pressed }) => [styles.guessButton, pressed && styles.buttonPressed]}><Text style={styles.guessButtonText}>猜双</Text></Pressable></View></View></View>;
   return <View style={styles.lobbyCard}><MaterialIcons name="casino" color={colors.primary} size={22} /><View style={styles.lobbyCopy}><Text style={styles.lobbyTitle}>等待对手猜先</Text><Text style={styles.lobbyText}>系统已模拟握子。对手猜单双后，服务端将公布双方执子。</Text></View></View>;
 }
 
 function Choice({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { styles } = useAppStyles();
   return <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.choice, selected && styles.choiceSelected, pressed && styles.buttonPressed]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text></Pressable>;
 }
 
 function Sheet({ visible, title, subtitle, onClose, closeDisabled = false, children }: { visible: boolean; title: string; subtitle: string; onClose: () => void; closeDisabled?: boolean; children: React.ReactNode }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}><View style={styles.modalOverlay}><Pressable style={styles.modalBackdrop} onPress={closeDisabled ? undefined : onClose} /><View style={styles.sheet}><View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View style={styles.sheetHeaderCopy}><Text style={styles.sheetTitle}>{title}</Text><Text style={styles.sheetSubtitle}>{subtitle}</Text></View><Pressable accessibilityRole="button" disabled={closeDisabled} onPress={onClose} style={styles.closeButton}><MaterialIcons name="close" size={22} color={colors.foreground} /></Pressable></View><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheetScrollContent}>{children}</ScrollView></View></View></Modal>;
 }
 
 function ResultModal({ visible, game, humanStone, onClose, onRestart, onHome }: { visible: boolean; game: GoGame; humanStone: Stone; onClose: () => void; onRestart: () => void; onHome: () => void }) {
-  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const { colors, styles } = useAppStyles();
   const result = game.result;
   const won = result?.winner === humanStone;
   return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}><View style={styles.resultOverlay}><View style={styles.resultCard}>{result ? <><View style={[styles.resultIcon, { backgroundColor: won ? colors.success : colors.error }]}><MaterialIcons name={won ? "emoji-events" : "flag"} color={colors.background} size={31} /></View><Text style={styles.resultTitle}>{won ? "本局获胜" : "本局结束"}</Text><Text style={styles.resultSummary}>{stoneLabel(result.winner)}胜 {result.margin.toFixed(1)} 目</Text><View style={styles.scoreRow}><ScoreItem color="#101713" label="黑" value={result.black.toFixed(1)} /><View style={styles.scoreDivider} /><ScoreItem color="#FFFDF7" label="白（贴 6.5）" value={result.white.toFixed(1)} light /></View><Text style={styles.resultHint}>采用简化数子：棋子与围空合计，白方贴 6.5 目。</Text></> : <><View style={[styles.resultIcon, { backgroundColor: colors.warning }]}><MaterialIcons name="info-outline" color={colors.background} size={31} /></View><Text style={styles.resultTitle}>尚未终局</Text><Text style={styles.resultHint}>双方连续停一手后，即可进行数子并显示结果。</Text></>}<Pressable accessibilityRole="button" onPress={result ? onRestart : onClose} style={({ pressed }) => [styles.primaryButton, styles.resultPrimary, pressed && styles.buttonPressed]}><Text style={styles.primaryButtonText}>{result ? "再来一局" : "继续对局"}</Text></Pressable><Pressable accessibilityRole="button" onPress={onHome} style={({ pressed }) => [styles.resultSecondary, pressed && styles.buttonPressed]}><Text style={styles.resultSecondaryText}>返回首页</Text></Pressable></View></View></Modal>;
 }
 
-function ScoreItem({ color, label, value, light = false }: { color: string; label: string; value: string; light?: boolean }) { const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark"); return <View style={styles.scoreItem}><View style={[styles.scoreStone, { backgroundColor: color, borderColor: light ? colors.border : color }]} /><Text style={styles.scoreLabel}>{label}</Text><Text style={styles.scoreValue}>{value}</Text></View>; }
+function ScoreItem({ color, label, value, light = false }: { color: string; label: string; value: string; light?: boolean }) { const { colors, styles } = useAppStyles(); return <View style={styles.scoreItem}><View style={[styles.scoreStone, { backgroundColor: color, borderColor: light ? colors.border : color }]} /><Text style={styles.scoreLabel}>{label}</Text><Text style={styles.scoreValue}>{value}</Text></View>; }
 
 function makeStyles(c: ThemeColorPalette, dark: boolean) {
   const hero = dark ? "#18342A" : "#17231F";
