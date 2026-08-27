@@ -39,7 +39,7 @@ function playGame(seed: number, boardSize: number, aiStone: Stone): { winner: St
 
   while (game.status === "playing" && moves < safetyLimit) {
     const move = game.currentPlayer === aiStone
-      ? chooseAIMove(game, "master")
+      ? chooseAIMove(game, "master", { random })
       : (() => {
           const options = legalMoves(game);
           return options.length ? options[Math.floor(random() * options.length)] : null;

@@ -80,4 +80,18 @@ describe("go-engine", () => {
       if ("game" in result) expect(result.game.board[move.row][move.col]).toBe(BLACK);
     }
   });
+
+  it("accepts a deterministic random source for reproducible difficulty tests", () => {
+    const game = createGame(9);
+    const first = chooseAIMove(game, "beginner", { random: () => 0.25 });
+    const second = chooseAIMove(game, "beginner", { random: () => 0.25 });
+    expect(second).toEqual(first);
+  });
+
+  it("uses a bounded shallow search when requested", () => {
+    const game = createGame(9);
+    const move = chooseAIMove(game, "master", { maxCandidates: 4, searchDepth: 1 });
+    expect(move).not.toBeNull();
+    if (move) expect("game" in tryPlaceStone(game, move)).toBe(true);
+  });
 });

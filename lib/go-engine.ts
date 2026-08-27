@@ -4,6 +4,11 @@ export const WHITE = 2 as const;
 
 export type Stone = typeof EMPTY | typeof BLACK | typeof WHITE;
 export type Difficulty = "beginner" | "intermediate" | "master";
+export type AIMoveOptions = {
+  random?: () => number;
+  maxCandidates?: number;
+  searchDepth?: number;
+};
 export type Point = { row: number; col: number };
 export type Captures = { black: number; white: number };
 
@@ -305,7 +310,43 @@ function scoreAICandidatePoints(game: GoGame, points: Point[]) {
     .sort((a, b) => b.score - a.score);
 }
 
-export function chooseAIMove(game: GoGame, difficulty: Difficulty): Point | null {
+const AI_PROFILES: Record<Difficulty, { poolSize: number; maxCandidates: number; searchDepth: number; bias: number }> = {
+  beginner: { poolSize: 8, maxCandidates: 8, searchDepth: 0, bias: 0.2 },
+  intermediate: { poolSize: 4, maxCandidates: 10, searchDepth: 1, bias: 0.72 },
+  master: { poolSize: 1, maxCandidates: 14, searchDepth: 2, bias: 1.4 },
+};
+
+function boardHeuristic(game: GoGame, rootPlayer: Stone) {
+  const other = opponent(rootPlayer);
+  let material = (game.captures[rootPlayer === BLACK ? "black" : "white"] - game.captures[other === BLACK ? "black" : "white"]) * 18;
+  for (const row of game.board) {
+    for (const stone of row) {
+      if (stone === rootPlayer) material += 1;
+      else if (stone === other) material -= 1;
+    }
+  }
+  return material;
+}
+
+function searchValue(game: GoGame, rootPlayer: Stone, depth: number, maxCandidates: number): number {
+  if (depth <= 0 || game.status !== "playing") return boardHeuristic(game, rootPlayer);
+  const ranked = scoreAICandidatePoints(game, buildAICandidates(game)).slice(0, maxCandidates);
+  if (!ranked.length) return boardHeuristic(game, rootPlayer);
+  const maximizing = game.currentPlayer === rootPlayer;
+  let best = maximizing ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
+  for (const candidate of ranked) {
+    const attempt = tryPlaceStone(game, candidate.point);
+    if ("error" in attempt) continue;
+    const value = searchValue(attempt.game, rootPlayer, depth - 1, maxCandidates);
+    best = maximizing ? Math.max(best, value) : Math.min(best, value);
+  }
+  return Number.isFinite(best) ? best : boardHeuristic(game, rootPlayer);
+}
+
+function rankedAIMoves(game: GoGame, difficulty: Difficulty, options: AIMoveOptions) {
+  const profile = AI_PROFILES[difficulty];
+  const maxCandidates = options.maxCandidates ?? profile.maxCandidates;
+  const searchDepth = options.searchDepth ?? profile.searchDepth;
   let candidates = scoreAICandidatePoints(game, buildAICandidates(game));
   if (!candidates.length) {
     const everyEmptyPoint: Point[] = [];
@@ -316,15 +357,30 @@ export function chooseAIMove(game: GoGame, difficulty: Difficulty): Point | null
     }
     candidates = scoreAICandidatePoints(game, everyEmptyPoint);
   }
-  if (!candidates.length) return null;
+  if (!candidates.length || searchDepth === 0) return candidates;
+  const rootPlayer = game.currentPlayer;
+  return candidates
+    .slice(0, maxCandidates)
+    .map((candidate) => {
+      const attempt = tryPlaceStone(game, candidate.point);
+      if ("error" in attempt) return { ...candidate, score: Number.NEGATIVE_INFINITY };
+      const responseValue = searchValue(attempt.game, rootPlayer, searchDepth, maxCandidates);
+      return { point: candidate.point, score: candidate.score + responseValue };
+    })
+    .filter((candidate) => Number.isFinite(candidate.score))
+    .sort((a, b) => b.score - a.score);
+}
 
-  if (difficulty === "master") return candidates[0].point;
-  const poolSize = difficulty === "intermediate" ? Math.min(4, candidates.length) : Math.min(10, candidates.length);
-  const weighted = candidates.slice(0, poolSize);
-  const bias = difficulty === "intermediate" ? 0.9 : 0.32;
-  const weights = weighted.map((candidate, index) => Math.exp(-(index * bias)));
+export function chooseAIMove(game: GoGame, difficulty: Difficulty, options: AIMoveOptions = {}): Point | null {
+  const profile = AI_PROFILES[difficulty];
+  const candidates = rankedAIMoves(game, difficulty, options);
+  if (!candidates.length) return null;
+  const weighted = candidates.slice(0, Math.min(profile.poolSize, candidates.length));
+  const random = options.random ?? Math.random;
+  if (profile.poolSize === 1) return weighted[0].point;
+  const weights = weighted.map((_, index) => Math.exp(-(index * profile.bias)));
   const total = weights.reduce((sum, value) => sum + value, 0);
-  let cursor = Math.random() * total;
+  let cursor = Math.min(0.999999, Math.max(0, random())) * total;
   for (let index = 0; index < weighted.length; index += 1) {
     cursor -= weights[index];
     if (cursor <= 0) return weighted[index].point;
