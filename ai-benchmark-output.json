@@ -1,0 +1,21 @@
+{
+  "scenario": "9路：当前策略 AI 对均匀随机合法着法；固定种子，每色 30 局",
+  "blackSeries": {
+    "aiStone": "black",
+    "games": 30,
+    "aiWins": 11,
+    "randomWins": 19,
+    "aiWinRate": 0.367,
+    "averageMargin": 19.67,
+    "averageMoves": 243
+  },
+  "whiteSeries": {
+    "aiStone": "white",
+    "games": 30,
+    "aiWins": 26,
+    "randomWins": 4,
+    "aiWinRate": 0.867,
+    "averageMargin": 24.73,
+    "averageMoves": 243
+  }
+}
