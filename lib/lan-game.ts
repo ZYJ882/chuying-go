@@ -3,6 +3,8 @@ import { io, Socket } from "socket.io-client";
 import { GoGame, Point, Stone } from "./go-engine";
 
 type LanGameSnapshot = Omit<GoGame, "history">;
+export type GuessChoice = "odd" | "even";
+export type LanRoomPhase = "waiting" | "guessing" | "playing";
 
 export type LanConnectionStatus = "idle" | "connecting" | "connected" | "disconnected" | "error";
 
@@ -10,7 +12,9 @@ export type LanRoomState = {
   code: string;
   boardSize: number;
   game: LanGameSnapshot;
+  phase: LanRoomPhase;
   players: { blackConnected: boolean; whiteConnected: boolean };
+  guess: { status: LanRoomPhase; revealedCount?: number; guestGuess?: GuessChoice; guestWon?: boolean };
 };
 
 type RoomAssignment = { room: LanRoomState; stone: Stone; resumeToken: string };
@@ -27,11 +31,13 @@ function normalizeServerUrl(value: string) {
   if (!trimmed) throw new Error("请输入局域网服务器地址。");
   const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
   const url = new URL(withProtocol);
-  if (!url.hostname) throw new Error("服务器地址格式不正确。");
+  if (!url.hostname || url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+    throw new Error("请填写运行服务端电脑的局域网 IP，例如 192.168.1.20:3000；手机不能使用 localhost。 ");
+  }
   return url.origin;
 }
 
-/** A thin, transport-only client. Game rules stay authoritative on the host server. */
+/** Transport-only LAN client. The host server remains authoritative for rooms, guess-first, and moves. */
 export class LanGameClient {
   private socket: Socket;
   private resumeSession: { code: string; resumeToken: string } | null = null;
@@ -44,7 +50,8 @@ export class LanGameClient {
       transports: ["websocket", "polling"],
       reconnection: true,
       reconnectionAttempts: 5,
-      timeout: 7000,
+      reconnectionDelay: 800,
+      timeout: 8000,
     });
     this.registerHandlers();
   }
@@ -60,6 +67,10 @@ export class LanGameClient {
 
   joinRoom(code: string) {
     this.socket.emit("room:join", { code });
+  }
+
+  guessFirst(choice: GuessChoice) {
+    this.socket.emit("room:guess-first", { choice });
   }
 
   resume() {
@@ -86,7 +97,7 @@ export class LanGameClient {
   private registerHandlers() {
     this.socket.on("connect", () => this.handlers.onConnection("connected"));
     this.socket.on("disconnect", () => this.handlers.onConnection("disconnected", "与局域网服务器的连接已断开。"));
-    this.socket.on("connect_error", () => this.handlers.onConnection("error", "无法连接服务器，请确认地址、端口和防火墙设置。"));
+    this.socket.on("connect_error", () => this.handlers.onConnection("error", "无法连接服务器。请确认电脑服务端已启动、地址为电脑局域网 IP、端口一致且防火墙允许 TCP 3000。"));
     const assign = (assignment: RoomAssignment) => {
       this.resumeSession = { code: assignment.room.code, resumeToken: assignment.resumeToken };
       this.handlers.onAssigned(assignment);
@@ -94,6 +105,7 @@ export class LanGameClient {
     this.socket.on("room:created", assign);
     this.socket.on("room:joined", assign);
     this.socket.on("room:resumed", assign);
+    this.socket.on("room:assignment", assign);
     this.socket.on("room:state", (room: LanRoomState) => this.handlers.onRoomState(room));
     this.socket.on("room:error", (payload: { message?: unknown }) => this.handlers.onError(typeof payload?.message === "string" ? payload.message : "局域网对战请求失败。"));
   }

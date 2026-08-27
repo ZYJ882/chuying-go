@@ -1,14 +1,15 @@
 /** @type {const} */
 const themeColors = {
-  primary: { light: '#167A67', dark: '#49B49E' },
-  background: { light: '#F7F5EF', dark: '#121A17' },
-  surface: { light: '#FFFCF5', dark: '#1E2924' },
-  foreground: { light: '#17231F', dark: '#F7F5EF' },
-  muted: { light: '#6B746C', dark: '#AEB8B0' },
-  border: { light: '#DDD7CA', dark: '#405049' },
-  success: { light: '#167A67', dark: '#49B49E' },
-  warning: { light: '#B97822', dark: '#E5A958' },
-  error: { light: '#B84A3D', dark: '#E98779' },
+  // 深色模式采用更明亮的前景与更清晰的层级，保证正文、次级文字和描边均可识别。
+  primary: { light: '#126B5A', dark: '#63D6BD' },
+  background: { light: '#F7F5EF', dark: '#0B1511' },
+  surface: { light: '#FFFCF5', dark: '#17251F' },
+  foreground: { light: '#17231F', dark: '#F4FAF6' },
+  muted: { light: '#617067', dark: '#BECBC2' },
+  border: { light: '#D9D2C5', dark: '#50675B' },
+  success: { light: '#126B5A', dark: '#63D6BD' },
+  warning: { light: '#A86516', dark: '#F2BE6B' },
+  error: { light: '#AD4137', dark: '#FF9F91' },
 };
 
 module.exports = { themeColors };

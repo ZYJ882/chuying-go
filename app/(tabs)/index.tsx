@@ -5,29 +5,30 @@ import { Alert, Modal, Platform, Pressable, ScrollView, StyleSheet, Switch, Text
 
 import { GoBoard } from "@/components/go-board";
 import { ScreenContainer } from "@/components/screen-container";
+import { type ThemeColorPalette } from "@/constants/theme";
+import { useColors } from "@/hooks/use-colors";
 import { haptic } from "@/lib/haptics";
 import { BLACK, chooseAIMove, createGame, Difficulty, GoGame, passTurn, Point, Stone, tryPlaceStone, undoRound, WHITE } from "@/lib/go-engine";
 import { LanConnectionStatus, LanGameClient, LanRoomState } from "@/lib/lan-game";
+import { useThemeContext } from "@/lib/theme-provider";
 
 type PlayerColor = "black" | "white";
 type GameMode = "ai" | "lan";
 type LanAction = { kind: "create" } | { kind: "join"; code: string };
+type GuessChoice = "odd" | "even";
 type Stats = { games: number; wins: number; lastResult: string | null };
 
 const DEFAULT_STATS: Stats = { games: 0, wins: 0, lastResult: null };
-const DEFAULT_LAN_SERVER = "http://192.168.1.100:3000";
+const DEFAULT_LAN_SERVER = "";
 const difficultyLabels: Record<Difficulty, string> = { beginner: "入门", intermediate: "进阶", master: "策略" };
 const difficultyDescription: Record<Difficulty, string> = {
-  beginner: "保留更多自然失误，适合练习",
-  intermediate: "兼顾进攻与棋形，稳定陪练",
-  master: "轻量启发式：优先吃子、连接与中心",
+  beginner: "更宽松的落子选择，适合熟悉规则",
+  intermediate: "兼顾进攻、连接与棋形",
+  master: "优先吃子、连接、守空与中心效率",
 };
 
 const aiStone = (playerColor: PlayerColor): Stone => (playerColor === "black" ? WHITE : BLACK);
-
-function stoneLabel(stone: Stone) {
-  return stone === BLACK ? "黑" : "白";
-}
+const stoneLabel = (stone: Stone) => (stone === BLACK ? "黑" : "白");
 
 function positionLabel(point: Point | null, size: number) {
   if (!point) return "停一手";
@@ -36,6 +37,9 @@ function positionLabel(point: Point | null, size: number) {
 }
 
 export default function HomeScreen() {
+  const colors = useColors();
+  const { colorScheme, setColorScheme } = useThemeContext();
+  const styles = makeStyles(colors, colorScheme === "dark");
   const [screen, setScreen] = useState<"home" | "game">("home");
   const [game, setGame] = useState<GoGame>(() => createGame(9));
   const [boardSize, setBoardSize] = useState(9);
@@ -43,7 +47,8 @@ export default function HomeScreen() {
   const [playerColor, setPlayerColor] = useState<PlayerColor>("black");
   const [aiThinking, setAiThinking] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
+  const [showHomeSettings, setShowHomeSettings] = useState(false);
+  const [showGameSettings, setShowGameSettings] = useState(false);
   const [showResult, setShowResult] = useState(false);
   const [showCoordinates, setShowCoordinates] = useState(false);
   const [statusNote, setStatusNote] = useState("准备好落子");
@@ -68,7 +73,7 @@ export default function HomeScreen() {
         AsyncStorage.getItem("chuying-go-settings"),
         AsyncStorage.getItem("chuying-go-lan-server"),
       ]);
-      if (savedStats) setStats(JSON.parse(savedStats));
+      if (savedStats) setStats(JSON.parse(savedStats) as Stats);
       if (savedSettings) {
         const settings = JSON.parse(savedSettings) as { difficulty?: Difficulty; showCoordinates?: boolean };
         if (settings.difficulty) setDifficulty(settings.difficulty);
@@ -86,6 +91,7 @@ export default function HomeScreen() {
   const humanStone = playerColor === "black" ? BLACK : WHITE;
   const localStone = gameMode === "lan" ? lanStone : humanStone;
   const isHumanTurn = localStone !== null && game.currentPlayer === localStone;
+  const lanReady = gameMode !== "lan" || lanRoom?.phase === "playing";
 
   useEffect(() => {
     if (gameMode !== "ai" || screen !== "game" || game.status !== "playing" || isHumanTurn || aiTimerRef.current) return;
@@ -141,9 +147,16 @@ export default function HomeScreen() {
     setLanConnection("idle");
   };
 
+  const describeLanRoom = (room: LanRoomState, stone: Stone | null) => {
+    if (room.phase === "waiting") return `房间 ${room.code} 已创建，等待对手加入`;
+    if (room.phase === "guessing") return stone === WHITE ? "房主已握子，请猜单双决定先后手" : "对手正在猜先，猜中者执黑先行";
+    if (room.phase === "playing") return stone ? `猜先完成：你执${stoneLabel(stone)}${stone === BLACK ? "，先行" : "，后行"}` : "猜先完成，正在确认执子";
+    return "正在同步房间状态";
+  };
+
   const startLanGame = (action: LanAction) => {
     const serverUrl = lanServerUrl.trim();
-    const joinCode = action.kind === "join" ? action.code.trim().toUpperCase() : "";
+    const joinCode = action.kind === "join" ? lanRoomCode.trim().toUpperCase() : "";
     if (!serverUrl || (action.kind === "join" && !joinCode)) {
       setStatusNote(action.kind === "join" ? "请输入服务器地址和房间号" : "请输入局域网服务器地址");
       return;
@@ -176,7 +189,7 @@ export default function HomeScreen() {
           setGameMode("lan");
           setShowLanSetup(false);
           setScreen("game");
-          setStatusNote(stone === BLACK ? `已创建房间 ${room.code}，等待白方加入` : `已加入房间 ${room.code}，黑方先行`);
+          setStatusNote(describeLanRoom(room, stone));
           haptic.success();
         },
         onRoomState: (room) => {
@@ -185,11 +198,12 @@ export default function HomeScreen() {
           if (room.game.status === "finished") {
             setStatusNote("对局结束，双方连续停一手");
             setShowResult(true);
-          } else if (!room.players.whiteConnected) {
-            setStatusNote(`房间 ${room.code} 已创建，等待对手加入`);
+          } else {
+            setStatusNote(describeLanRoom(room, lanStone));
           }
         },
         onError: (message) => {
+          setLanConnection("error");
           setStatusNote(message);
           haptic.error();
         },
@@ -219,8 +233,8 @@ export default function HomeScreen() {
 
   const onPlace = (point: Point) => {
     if (gameMode === "lan") {
-      if (!lanRoom?.players.whiteConnected) {
-        setStatusNote("请等待对手加入后再落子");
+      if (!lanReady || !lanStone) {
+        setStatusNote("请先完成猜先并确认双方执子");
         return;
       }
       if (!isHumanTurn || game.status !== "playing") return;
@@ -244,7 +258,7 @@ export default function HomeScreen() {
 
   const onPass = () => {
     if (gameMode === "lan") {
-      if (!lanRoom?.players.whiteConnected || !isHumanTurn || game.status !== "playing") return;
+      if (!lanReady || !lanStone || !isHumanTurn || game.status !== "playing") return;
       lanClientRef.current?.pass();
       setStatusNote("已发送停一手，等待服务器确认");
       haptic.medium();
@@ -264,7 +278,7 @@ export default function HomeScreen() {
   };
 
   const leaveGame = () => {
-    setShowSettings(false);
+    setShowGameSettings(false);
     const goHome = () => {
       if (gameMode === "lan") leaveLanSession();
       else cancelAiThinking();
@@ -286,21 +300,29 @@ export default function HomeScreen() {
         <ScrollView contentContainerStyle={styles.homeContent} showsVerticalScrollIndicator={false}>
           <View style={styles.homeHeader}>
             <View style={styles.mark}><Text style={styles.markText}>褚</Text></View>
-            <View><Text style={styles.eyebrow}>静心 · 观势 · 落子</Text><Text style={styles.homeTitle}>褚嬴围棋</Text></View>
+            <View style={styles.homeBrand}><Text style={styles.eyebrow}>静心 · 观势 · 落子</Text><Text style={styles.homeTitle}>褚嬴围棋</Text></View>
+            <Pressable accessibilityRole="button" accessibilityLabel="打开设置" onPress={() => { setShowHomeSettings(true); haptic.light(); }} style={({ pressed }) => [styles.iconButton, pressed && styles.iconPressed]}>
+              <MaterialIcons name="settings" size={21} color={colors.foreground} />
+            </Pressable>
           </View>
           <View style={styles.heroCard}>
             <View style={styles.heroSeal}><Text style={styles.heroSealText}>棋</Text></View>
             <Text style={styles.heroTitle}>以一局，见万象</Text>
-            <Text style={styles.heroText}>本地人机对弈，循序渐进地打磨你的棋感。</Text>
+            <Text style={styles.heroText}>离线人机与局域网对弈，在清晰、专注的棋局中打磨棋感。</Text>
             <Pressable accessibilityRole="button" onPress={() => { setShowSetup(true); haptic.light(); }} style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]}>
-              <MaterialIcons name="smart-toy" color="#F7F5EF" size={22} />
+              <MaterialIcons name="smart-toy" color={colors.background} size={22} />
               <Text style={styles.primaryButtonText}>人机对弈</Text>
             </Pressable>
             <Pressable accessibilityRole="button" onPress={() => { setShowLanSetup(true); haptic.light(); }} style={({ pressed }) => [styles.lanButton, pressed && styles.buttonPressed]}>
-              <MaterialIcons name="lan" color="#D9AF70" size={20} />
+              <MaterialIcons name="lan" color={styles.lanButtonText.color as string} size={20} />
               <Text style={styles.lanButtonText}>局域网对战</Text>
             </Pressable>
           </View>
+          <Pressable accessibilityRole="button" onPress={() => { setShowHomeSettings(true); haptic.light(); }} style={({ pressed }) => [styles.quickSettings, pressed && styles.buttonPressed]}>
+            <View style={styles.quickSettingsIcon}><MaterialIcons name="tune" color={colors.primary} size={20} /></View>
+            <View style={styles.quickSettingsCopy}><Text style={styles.quickSettingsTitle}>对弈设置</Text><Text style={styles.quickSettingsText}>AI {difficultyLabels[difficulty]} · {colorScheme === "dark" ? "深色界面" : "浅色界面"} · 围棋规则</Text></View>
+            <MaterialIcons name="chevron-right" color={colors.muted} size={23} />
+          </Pressable>
           <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>我的棋室</Text><Text style={styles.sectionHint}>本地记录</Text></View>
           <View style={styles.statsRow}>
             <StatCard value={String(stats.games)} label="已完成" icon="grid-view" />
@@ -308,139 +330,133 @@ export default function HomeScreen() {
             <StatCard value={stats.lastResult ?? "—"} label="最近一局" icon="history" compact />
           </View>
           <View style={styles.tipCard}>
-            <MaterialIcons name="auto-awesome" color="#B97822" size={19} />
-            <View style={styles.tipCopy}><Text style={styles.tipTitle}>今日棋语</Text><Text style={styles.tipText}>先看全局，再落一子。棋形的连贯往往比局部得失更重要。</Text></View>
+            <MaterialIcons name="auto-awesome" color={colors.warning} size={19} />
+            <View style={styles.tipCopy}><Text style={styles.tipTitle}>今日棋语</Text><Text style={styles.tipText}>先看全局，再落一子。棋形的连贯，往往比局部得失更重要。</Text></View>
           </View>
         </ScrollView>
         <SetupModal visible={showSetup} boardSize={boardSize} setBoardSize={setBoardSize} difficulty={difficulty} setDifficulty={setDifficulty} playerColor={playerColor} setPlayerColor={setPlayerColor} onClose={() => setShowSetup(false)} onStart={startGame} />
-        <LanSetupModal
-          visible={showLanSetup}
-          mode={lanSetupMode}
-          serverUrl={lanServerUrl}
-          roomCode={lanRoomCode}
-          boardSize={boardSize}
-          connection={lanConnection}
-          onChangeMode={setLanSetupMode}
-          onChangeServerUrl={setLanServerUrl}
-          onChangeRoomCode={setLanRoomCode}
-          onChangeBoardSize={setBoardSize}
-          onClose={() => setShowLanSetup(false)}
-          onStart={() => startLanGame(lanSetupMode === "host" ? { kind: "create" } : { kind: "join", code: lanRoomCode })}
-        />
+        <LanSetupModal visible={showLanSetup} mode={lanSetupMode} serverUrl={lanServerUrl} roomCode={lanRoomCode} boardSize={boardSize} connection={lanConnection} onChangeMode={setLanSetupMode} onChangeServerUrl={setLanServerUrl} onChangeRoomCode={setLanRoomCode} onChangeBoardSize={setBoardSize} onClose={() => setShowLanSetup(false)} onStart={() => startLanGame(lanSetupMode === "host" ? { kind: "create" } : { kind: "join", code: lanRoomCode })} />
+        <HomeSettingsModal visible={showHomeSettings} difficulty={difficulty} setDifficulty={setDifficulty} showCoordinates={showCoordinates} setShowCoordinates={setShowCoordinates} colorScheme={colorScheme} setColorScheme={setColorScheme} onClose={() => setShowHomeSettings(false)} />
       </ScreenContainer>
     );
   }
 
+  const opponentStone = gameMode === "lan" && lanStone ? (lanStone === BLACK ? WHITE : BLACK) : aiStone(playerColor);
   return (
     <ScreenContainer className="px-4" safeAreaClassName="bg-background">
       <View style={styles.gameHeader}>
-        <Pressable accessibilityRole="button" accessibilityLabel="返回首页" onPress={leaveGame} style={({ pressed }) => [styles.iconButton, pressed && styles.iconPressed]}><MaterialIcons name="arrow-back-ios-new" size={19} color="#17231F" /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="返回首页" onPress={leaveGame} style={({ pressed }) => [styles.iconButton, pressed && styles.iconPressed]}><MaterialIcons name="arrow-back-ios-new" size={19} color={colors.foreground} /></Pressable>
         <View style={styles.gameTitleWrap}><Text style={styles.gameTitle}>褚嬴围棋</Text><Text style={styles.gameSubTitle}>{game.boardSize} 路 · {gameMode === "lan" ? `局域网 ${lanRoom?.code ?? "连接中"}` : `${difficultyLabels[difficulty]} AI`}</Text></View>
-        <Pressable accessibilityRole="button" accessibilityLabel="对局设置" onPress={() => { setShowSettings(true); haptic.light(); }} style={({ pressed }) => [styles.iconButton, pressed && styles.iconPressed]}><MaterialIcons name="settings" size={21} color="#17231F" /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="对局设置" onPress={() => { setShowGameSettings(true); haptic.light(); }} style={({ pressed }) => [styles.iconButton, pressed && styles.iconPressed]}><MaterialIcons name="settings" size={21} color={colors.foreground} /></Pressable>
       </View>
       <View style={styles.playerPanel}>
-        <PlayerBadge name={gameMode === "lan" ? "对手" : "褚嬴 AI"} stone={gameMode === "lan" ? (lanStone === BLACK ? WHITE : BLACK) : aiStone(playerColor)} active={!isHumanTurn && game.status === "playing"} thinking={gameMode === "ai" && aiThinking} capture={(gameMode === "lan" ? lanStone === BLACK ? WHITE : BLACK : aiStone(playerColor)) === BLACK ? game.captures.black : game.captures.white} />
-        <View style={styles.turnPill}><Text style={styles.turnText}>{gameMode === "lan" && !lanRoom?.players.whiteConnected ? "等待对手" : aiThinking ? "思考中" : game.status === "finished" ? "终局" : isHumanTurn ? "你的回合" : gameMode === "lan" ? "对手回合" : "AI 回合"}</Text></View>
-        <PlayerBadge name="你" stone={localStone ?? humanStone} active={isHumanTurn && game.status === "playing"} capture={(localStone ?? humanStone) === BLACK ? game.captures.black : game.captures.white} right />
+        <PlayerBadge name={gameMode === "lan" ? "对手" : "褚嬴 AI"} stone={opponentStone} active={lanReady && !isHumanTurn && game.status === "playing"} thinking={gameMode === "ai" && aiThinking} capture={opponentStone === BLACK ? game.captures.black : game.captures.white} />
+        <View style={styles.turnPill}><Text style={styles.turnText}>{!lanReady ? "猜先中" : aiThinking ? "思考中" : game.status === "finished" ? "终局" : isHumanTurn ? "你的回合" : gameMode === "lan" ? "对手回合" : "AI 回合"}</Text></View>
+        <PlayerBadge name="你" stone={localStone ?? BLACK} active={lanReady && isHumanTurn && game.status === "playing"} capture={(localStone ?? BLACK) === BLACK ? game.captures.black : game.captures.white} right />
       </View>
-              <View style={styles.boardSection}><GoBoard board={game.board} boardSize={game.boardSize} lastMove={game.lastMove} onPlace={onPlace} disabled={!isHumanTurn || aiThinking || game.status !== "playing" || (gameMode === "lan" && !lanRoom?.players.whiteConnected)} showCoordinates={showCoordinates} /></View>
-
-      <View style={styles.statusLine}><View style={[styles.statusDot, { backgroundColor: aiThinking ? "#B97822" : "#167A67" }]} /><Text numberOfLines={1} style={styles.statusText}>{statusNote}</Text></View>
+      {gameMode === "lan" && lanRoom && lanRoom.phase !== "playing" && <LanLobbyCard room={lanRoom} stone={lanStone} onGuess={(guess) => { lanClientRef.current?.guessFirst(guess); setStatusNote("已提交猜先，等待服务器公布结果"); haptic.medium(); }} />}
+      <View style={styles.boardSection}><GoBoard board={game.board} boardSize={game.boardSize} lastMove={game.lastMove} onPlace={onPlace} disabled={!isHumanTurn || aiThinking || game.status !== "playing" || !lanReady} showCoordinates={showCoordinates} /></View>
+      <View style={styles.statusLine}><View style={[styles.statusDot, { backgroundColor: aiThinking ? colors.warning : colors.primary }]} /><Text numberOfLines={1} style={styles.statusText}>{statusNote}</Text></View>
       <View style={styles.actionRow}>
         <ActionButton icon="undo" label="悔棋" onPress={onUndo} disabled={gameMode === "lan" || game.history.length <= 1 || aiThinking} />
-        <ActionButton icon="pause-circle-outline" label="停一手" onPress={onPass} disabled={!isHumanTurn || aiThinking || game.status !== "playing" || (gameMode === "lan" && !lanRoom?.players.whiteConnected)} accent />
+        <ActionButton icon="pause-circle-outline" label="停一手" onPress={onPass} disabled={!isHumanTurn || aiThinking || game.status !== "playing" || !lanReady} accent />
         <ActionButton icon="analytics" label="形势" onPress={() => setShowResult(true)} disabled={!game.result && game.status !== "finished"} />
       </View>
-              <SettingsModal visible={showSettings} difficulty={difficulty} setDifficulty={setDifficulty} showCoordinates={showCoordinates} setShowCoordinates={setShowCoordinates} isLan={gameMode === "lan"} onClose={() => setShowSettings(false)} onLeave={leaveGame} />
-        <ResultModal visible={showResult} game={game} humanStone={localStone ?? humanStone} onClose={() => setShowResult(false)} onRestart={() => { setShowResult(false); if (gameMode === "lan") leaveGame(); else startGame(); }} onHome={() => { setShowResult(false); leaveGame(); }} />
-
+      <GameSettingsModal visible={showGameSettings} difficulty={difficulty} setDifficulty={setDifficulty} showCoordinates={showCoordinates} setShowCoordinates={setShowCoordinates} isLan={gameMode === "lan"} onClose={() => setShowGameSettings(false)} onLeave={leaveGame} />
+      <ResultModal visible={showResult} game={game} humanStone={localStone ?? humanStone} onClose={() => setShowResult(false)} onRestart={() => { setShowResult(false); if (gameMode === "lan") leaveGame(); else startGame(); }} onHome={() => { setShowResult(false); leaveGame(); }} />
     </ScreenContainer>
   );
 }
 
 function StatCard({ value, label, icon, compact = false }: { value: string; label: string; icon: React.ComponentProps<typeof MaterialIcons>["name"]; compact?: boolean }) {
-  return <View style={styles.statCard}><MaterialIcons name={icon} size={18} color="#6B746C" /><Text numberOfLines={1} style={[styles.statValue, compact && styles.statValueCompact]}>{value}</Text><Text style={styles.statLabel}>{label}</Text></View>;
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  return <View style={styles.statCard}><MaterialIcons name={icon} size={18} color={colors.muted} /><Text numberOfLines={1} style={[styles.statValue, compact && styles.statValueCompact]}>{value}</Text><Text style={styles.statLabel}>{label}</Text></View>;
 }
 
 function PlayerBadge({ name, stone, active, thinking = false, capture, right = false }: { name: string; stone: Stone; active: boolean; thinking?: boolean; capture: number; right?: boolean }) {
-  return <View style={[styles.playerBadge, right && styles.playerBadgeRight]}><View style={[styles.playerStone, { backgroundColor: stone === BLACK ? "#17231F" : "#F8F5EE", borderColor: stone === BLACK ? "#17231F" : "#CBC4B7" }, active && styles.activeStone]} /> <View><Text style={styles.playerName}>{name}{thinking ? " · 思考中" : ""}</Text><Text style={styles.captureText}>提子 {capture}</Text></View></View>;
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  return <View style={[styles.playerBadge, right && styles.playerBadgeRight]}><View style={[styles.playerStone, { backgroundColor: stone === BLACK ? "#101713" : "#FFFDF7", borderColor: stone === BLACK ? "#101713" : colors.border }, active && styles.activeStone]} /><View><Text style={styles.playerName}>{name}{thinking ? " · 思考中" : ""}</Text><Text style={styles.captureText}>提子 {capture}</Text></View></View>;
 }
 
 function ActionButton({ icon, label, onPress, disabled, accent = false }: { icon: React.ComponentProps<typeof MaterialIcons>["name"]; label: string; onPress: () => void; disabled: boolean; accent?: boolean }) {
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.actionButton, accent && styles.actionButtonAccent, disabled && styles.actionButtonDisabled, pressed && !disabled && styles.buttonPressed]}><MaterialIcons name={icon} size={21} color={accent ? "#F7F5EF" : "#17231F"} /><Text style={[styles.actionLabel, accent && styles.actionLabelAccent]}>{label}</Text></Pressable>;
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={({ pressed }) => [styles.actionButton, accent && styles.actionButtonAccent, disabled && styles.actionButtonDisabled, pressed && !disabled && styles.buttonPressed]}><MaterialIcons name={icon} size={21} color={accent ? colors.background : colors.foreground} /><Text style={[styles.actionLabel, accent && styles.actionLabelAccent]}>{label}</Text></Pressable>;
 }
 
 function SetupModal({ visible, boardSize, setBoardSize, difficulty, setDifficulty, playerColor, setPlayerColor, onClose, onStart }: { visible: boolean; boardSize: number; setBoardSize: (value: number) => void; difficulty: Difficulty; setDifficulty: (value: Difficulty) => void; playerColor: PlayerColor; setPlayerColor: (value: PlayerColor) => void; onClose: () => void; onStart: () => void }) {
-  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}><View style={styles.modalOverlay}><Pressable style={styles.modalBackdrop} onPress={onClose} /><View style={styles.sheet}><View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Text style={styles.sheetTitle}>新的一局</Text><Text style={styles.sheetSubtitle}>选择棋盘与对手风格</Text></View><Pressable accessibilityRole="button" onPress={onClose} style={styles.closeButton}><MaterialIcons name="close" size={22} color="#17231F" /></Pressable></View><Text style={styles.fieldLabel}>棋盘大小</Text><View style={styles.optionRow}>{[9, 13, 19].map((size) => <Choice key={size} label={`${size} 路`} selected={boardSize === size} onPress={() => { setBoardSize(size); haptic.light(); }} />)}</View><Text style={styles.fieldLabel}>AI 难度</Text><View style={styles.difficultyStack}>{(Object.keys(difficultyLabels) as Difficulty[]).map((level) => <Pressable key={level} accessibilityRole="button" onPress={() => { setDifficulty(level); haptic.light(); }} style={({ pressed }) => [styles.difficultyOption, difficulty === level && styles.difficultyOptionSelected, pressed && styles.buttonPressed]}><View><Text style={styles.difficultyName}>{difficultyLabels[level]}</Text><Text style={styles.difficultyDesc}>{difficultyDescription[level]}</Text></View>{difficulty === level && <MaterialIcons name="check-circle" size={21} color="#167A67" />}</Pressable>)}</View><Text style={styles.fieldLabel}>你的执子</Text><View style={styles.optionRow}><Choice label="执黑 · 先行" selected={playerColor === "black"} onPress={() => setPlayerColor("black")} /><Choice label="执白 · 后行" selected={playerColor === "white"} onPress={() => setPlayerColor("white")} /></View><Pressable accessibilityRole="button" onPress={onStart} style={({ pressed }) => [styles.primaryButton, styles.sheetAction, pressed && styles.buttonPressed]}><Text style={styles.primaryButtonText}>落座开局</Text><MaterialIcons name="arrow-forward" color="#F7F5EF" size={20} /></Pressable></View></View></Modal>;
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  return <Sheet visible={visible} onClose={onClose} title="新的一局" subtitle="选择棋盘、难度与执子"><Text style={styles.fieldLabel}>棋盘大小</Text><View style={styles.optionRow}>{[9, 13, 19].map((size) => <Choice key={size} label={`${size} 路`} selected={boardSize === size} onPress={() => { setBoardSize(size); haptic.light(); }} />)}</View><Text style={styles.fieldLabel}>AI 难度</Text><View style={styles.difficultyStack}>{(Object.keys(difficultyLabels) as Difficulty[]).map((level) => <Pressable key={level} accessibilityRole="button" onPress={() => { setDifficulty(level); haptic.light(); }} style={({ pressed }) => [styles.difficultyOption, difficulty === level && styles.difficultyOptionSelected, pressed && styles.buttonPressed]}><View style={styles.difficultyCopy}><Text style={styles.difficultyName}>{difficultyLabels[level]}</Text><Text style={styles.difficultyDesc}>{difficultyDescription[level]}</Text></View>{difficulty === level && <MaterialIcons name="check-circle" size={21} color={colors.primary} />}</Pressable>)}</View><Text style={styles.fieldLabel}>你的执子</Text><View style={styles.optionRow}><Choice label="执黑 · 先行" selected={playerColor === "black"} onPress={() => setPlayerColor("black")} /><Choice label="执白 · 后行" selected={playerColor === "white"} onPress={() => setPlayerColor("white")} /></View><Pressable accessibilityRole="button" onPress={onStart} style={({ pressed }) => [styles.primaryButton, styles.sheetAction, pressed && styles.buttonPressed]}><Text style={styles.primaryButtonText}>落座开局</Text><MaterialIcons name="arrow-forward" color={colors.background} size={20} /></Pressable></Sheet>;
 }
 
 function LanSetupModal({ visible, mode, serverUrl, roomCode, boardSize, connection, onChangeMode, onChangeServerUrl, onChangeRoomCode, onChangeBoardSize, onClose, onStart }: { visible: boolean; mode: "host" | "join"; serverUrl: string; roomCode: string; boardSize: number; connection: LanConnectionStatus; onChangeMode: (value: "host" | "join") => void; onChangeServerUrl: (value: string) => void; onChangeRoomCode: (value: string) => void; onChangeBoardSize: (value: number) => void; onClose: () => void; onStart: () => void }) {
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
   const connecting = connection === "connecting";
-  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}><View style={styles.modalOverlay}><Pressable style={styles.modalBackdrop} onPress={connecting ? undefined : onClose} /><View style={styles.sheet}><View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Text style={styles.sheetTitle}>局域网对战</Text><Text style={styles.sheetSubtitle}>两台设备连接同一台局域网服务器</Text></View><Pressable accessibilityRole="button" disabled={connecting} onPress={onClose} style={styles.closeButton}><MaterialIcons name="close" size={22} color="#17231F" /></Pressable></View><Text style={styles.fieldLabel}>连接方式</Text><View style={styles.optionRow}><Choice label="创建房间（执黑）" selected={mode === "host"} onPress={() => onChangeMode("host")} /><Choice label="加入房间（执白）" selected={mode === "join"} onPress={() => onChangeMode("join")} /></View><Text style={styles.fieldLabel}>局域网服务器地址</Text><TextInput accessibilityLabel="局域网服务器地址" value={serverUrl} onChangeText={onChangeServerUrl} editable={!connecting} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="例如 http://192.168.1.20:3000" placeholderTextColor="#9A958B" style={styles.textInput} /><Text style={styles.inputHint}>在一台电脑运行服务端后，填写该电脑的局域网 IP 和端口。</Text>{mode === "host" ? <><Text style={styles.fieldLabel}>棋盘大小</Text><View style={styles.optionRow}>{[9, 13, 19].map((size) => <Choice key={size} label={`${size} 路`} selected={boardSize === size} onPress={() => onChangeBoardSize(size)} />)}</View></> : <><Text style={styles.fieldLabel}>房间号</Text><TextInput accessibilityLabel="房间号" value={roomCode} onChangeText={(value) => onChangeRoomCode(value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} editable={!connecting} autoCapitalize="characters" autoCorrect={false} placeholder="输入 6 位房间号" placeholderTextColor="#9A958B" maxLength={6} style={[styles.textInput, styles.roomCodeInput]} /></>}<Pressable accessibilityRole="button" disabled={connecting} onPress={onStart} style={({ pressed }) => [styles.primaryButton, styles.sheetAction, connecting && styles.actionButtonDisabled, pressed && !connecting && styles.buttonPressed]}><MaterialIcons name={mode === "host" ? "add-circle-outline" : "login"} color="#F7F5EF" size={20} /><Text style={styles.primaryButtonText}>{connecting ? "连接中…" : mode === "host" ? "创建局域网房间" : "加入房间"}</Text></Pressable></View></View></Modal>;
+  return <Sheet visible={visible} onClose={onClose} closeDisabled={connecting} title="局域网对战" subtitle="双方连同一台电脑服务端，猜先决定黑白"><Text style={styles.fieldLabel}>连接方式</Text><View style={styles.optionRow}><Choice label="创建房间" selected={mode === "host"} onPress={() => onChangeMode("host")} /><Choice label="加入房间" selected={mode === "join"} onPress={() => onChangeMode("join")} /></View><Text style={styles.fieldLabel}>局域网服务器地址</Text><TextInput accessibilityLabel="局域网服务器地址" value={serverUrl} onChangeText={onChangeServerUrl} editable={!connecting} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="例如 192.168.1.20:3000" placeholderTextColor={colors.muted} style={styles.textInput} /><Text style={styles.inputHint}>先在一台电脑运行局域网服务端；手机与电脑须连接同一可信 Wi‑Fi。可只输入 IP:端口，系统会自动补全 http://。</Text>{mode === "host" ? <><Text style={styles.fieldLabel}>棋盘大小</Text><View style={styles.optionRow}>{[9, 13, 19].map((size) => <Choice key={size} label={`${size} 路`} selected={boardSize === size} onPress={() => onChangeBoardSize(size)} />)}</View></> : <><Text style={styles.fieldLabel}>房间号</Text><TextInput accessibilityLabel="房间号" value={roomCode} onChangeText={(value) => onChangeRoomCode(value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6))} editable={!connecting} autoCapitalize="characters" autoCorrect={false} placeholder="输入 6 位房间号" placeholderTextColor={colors.muted} maxLength={6} style={[styles.textInput, styles.roomCodeInput]} /></>}<Pressable accessibilityRole="button" disabled={connecting} onPress={onStart} style={({ pressed }) => [styles.primaryButton, styles.sheetAction, connecting && styles.actionButtonDisabled, pressed && !connecting && styles.buttonPressed]}><MaterialIcons name={mode === "host" ? "add-circle-outline" : "login"} color={colors.background} size={20} /><Text style={styles.primaryButtonText}>{connecting ? "连接中…" : mode === "host" ? "创建局域网房间" : "加入房间"}</Text></Pressable></Sheet>;
+}
+
+function HomeSettingsModal({ visible, difficulty, setDifficulty, showCoordinates, setShowCoordinates, colorScheme, setColorScheme, onClose }: { visible: boolean; difficulty: Difficulty; setDifficulty: (value: Difficulty) => void; showCoordinates: boolean; setShowCoordinates: (value: boolean) => void; colorScheme: "light" | "dark"; setColorScheme: (value: "light" | "dark") => void; onClose: () => void }) {
+  const colors = useColors(); const styles = makeStyles(colors, colorScheme === "dark");
+  const [page, setPage] = useState<"settings" | "go" | "app">("settings");
+  useEffect(() => { if (!visible) setPage("settings"); }, [visible]);
+  const title = page === "go" ? "围棋规则" : page === "app" ? "软件规则" : "设置";
+  const subtitle = page === "go" ? "采用简化中国数子与基本禁着规则" : page === "app" ? "人机与局域网对战的使用规则" : "难度、显示与规则说明";
+  return <Sheet visible={visible} onClose={onClose} title={title} subtitle={subtitle}>{page === "settings" ? <><Text style={styles.fieldLabel}>AI 难度</Text><View style={styles.optionRow}>{(Object.keys(difficultyLabels) as Difficulty[]).map((level) => <Choice key={level} label={difficultyLabels[level]} selected={difficulty === level} onPress={() => { setDifficulty(level); haptic.light(); }} />)}</View><Text style={styles.settingCaption}>{difficultyDescription[difficulty]}</Text><View style={styles.settingLine}><View style={styles.settingCopy}><Text style={styles.settingTitle}>深色界面</Text><Text style={styles.settingDetail}>提高夜间使用时的文字、卡片与边框对比度</Text></View><Switch value={colorScheme === "dark"} onValueChange={(value) => { setColorScheme(value ? "dark" : "light"); haptic.light(); }} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} /></View><View style={styles.settingLine}><View style={styles.settingCopy}><Text style={styles.settingTitle}>显示坐标</Text><Text style={styles.settingDetail}>在棋盘边缘显示列、行坐标</Text></View><Switch value={showCoordinates} onValueChange={(value) => { setShowCoordinates(value); haptic.light(); }} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} /></View><Text style={styles.fieldLabel}>规则说明</Text><RuleEntry icon="rule" title="围棋规则" description="落子、提子、禁入、打劫、停一手与数子" onPress={() => setPage("go")} /><RuleEntry icon="info-outline" title="软件规则" description="AI 难度、局域网服务与模拟猜先流程" onPress={() => setPage("app")} /></> : <RulesPage page={page} onBack={() => setPage("settings")} />}</Sheet>;
+}
+
+function GameSettingsModal({ visible, difficulty, setDifficulty, showCoordinates, setShowCoordinates, isLan, onClose, onLeave }: { visible: boolean; difficulty: Difficulty; setDifficulty: (value: Difficulty) => void; showCoordinates: boolean; setShowCoordinates: (value: boolean) => void; isLan: boolean; onClose: () => void; onLeave: () => void }) {
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const [showRules, setShowRules] = useState(false);
+  useEffect(() => { if (!visible) setShowRules(false); }, [visible]);
+  return <Sheet visible={visible} onClose={onClose} title={showRules ? "围棋规则" : "对局设置"} subtitle={showRules ? "落子前可随时查阅" : isLan ? "局域网落子由服务器权威判定" : "难度变更将从下一手 AI 开始生效"}>{showRules ? <RulesPage page="go" onBack={() => setShowRules(false)} /> : <>{!isLan && <><Text style={styles.fieldLabel}>AI 难度</Text><View style={styles.optionRow}>{(Object.keys(difficultyLabels) as Difficulty[]).map((level) => <Choice key={level} label={difficultyLabels[level]} selected={difficulty === level} onPress={() => { setDifficulty(level); haptic.light(); }} />)}</View></>}<View style={styles.settingLine}><View style={styles.settingCopy}><Text style={styles.settingTitle}>显示坐标</Text><Text style={styles.settingDetail}>在棋盘边缘显示列、行坐标</Text></View><Switch value={showCoordinates} onValueChange={(value) => { setShowCoordinates(value); haptic.light(); }} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} /></View><RuleEntry icon="rule" title="围棋规则" description="查看落子、提子、打劫与终局说明" onPress={() => setShowRules(true)} /><Pressable accessibilityRole="button" onPress={onLeave} style={({ pressed }) => [styles.leaveButton, pressed && styles.buttonPressed]}><MaterialIcons name="logout" size={19} color={colors.error} /><Text style={styles.leaveButtonText}>{isLan ? "离开房间" : "返回首页"}</Text></Pressable></>}</Sheet>;
+}
+
+function RulesPage({ page, onBack }: { page: "go" | "app"; onBack: () => void }) {
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  const goRules = [["黑先白后", "黑方先落子；双方轮流在棋盘交叉点落一子。"], ["提子", "一块相连棋子没有任何气时会被提走。"], ["禁入与打劫", "不能下在使己方无气的位置；不能立即还原刚刚出现的局面。"], ["终局与数子", "双方连续停一手即终局；本应用按棋子与围空合计，白方贴 6.5 目。"]];
+  const appRules = [["AI 难度", "入门、进阶、策略均使用本地启发式 AI，难度只影响电脑落子的选择倾向。"], ["局域网服务", "创建和加入房间前，需在一台电脑运行服务端，并在手机中填入该电脑的局域网 IP 与端口。"], ["模拟猜先", "房主创建后系统随机模拟握子数，加入者猜单或双。猜中者执黑先行，结果由服务端统一确认。"], ["对局同步", "局域网中的落子、停一手和胜负均由服务端判定；断线重连时会尝试恢复原座位。"]];
+  const rules = page === "go" ? goRules : appRules;
+  return <><View style={styles.rulesIntro}><MaterialIcons name={page === "go" ? "rule" : "info-outline"} color={colors.primary} size={22} /><Text style={styles.rulesIntroText}>{page === "go" ? "规则采用入门友好的简化中国数子方式。" : "请在可信局域网内进行联机对战。"}</Text></View>{rules.map(([title, description], index) => <View key={title} style={styles.ruleCard}><Text style={styles.ruleIndex}>{String(index + 1).padStart(2, "0")}</Text><View style={styles.ruleCopy}><Text style={styles.ruleTitle}>{title}</Text><Text style={styles.ruleText}>{description}</Text></View></View>)}<Pressable accessibilityRole="button" onPress={onBack} style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}><MaterialIcons name="arrow-back" color={colors.foreground} size={19} /><Text style={styles.secondaryButtonText}>返回设置</Text></Pressable></>;
+}
+
+function RuleEntry({ icon, title, description, onPress }: { icon: React.ComponentProps<typeof MaterialIcons>["name"]; title: string; description: string; onPress: () => void }) {
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  return <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.ruleEntry, pressed && styles.buttonPressed]}><View style={styles.ruleEntryIcon}><MaterialIcons name={icon} color={colors.primary} size={20} /></View><View style={styles.ruleEntryCopy}><Text style={styles.ruleEntryTitle}>{title}</Text><Text style={styles.ruleEntryText}>{description}</Text></View><MaterialIcons name="chevron-right" color={colors.muted} size={22} /></Pressable>;
+}
+
+function LanLobbyCard({ room, stone, onGuess }: { room: LanRoomState; stone: Stone | null; onGuess: (choice: GuessChoice) => void }) {
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  if (room.phase === "waiting") return <View style={styles.lobbyCard}><MaterialIcons name="hourglass-top" color={colors.warning} size={22} /><View style={styles.lobbyCopy}><Text style={styles.lobbyTitle}>等待对手加入</Text><Text style={styles.lobbyText}>房间号 {room.code}。请将房间号和服务端地址发送给对手。</Text></View></View>;
+  if (room.phase === "guessing" && stone === WHITE) return <View style={styles.lobbyCard}><MaterialIcons name="casino" color={colors.primary} size={22} /><View style={styles.lobbyCopy}><Text style={styles.lobbyTitle}>模拟猜先</Text><Text style={styles.lobbyText}>房主已随机握子，请猜其中棋子的单双数；猜中者执黑先行。</Text><View style={styles.guessRow}><Pressable accessibilityRole="button" onPress={() => onGuess("odd")} style={({ pressed }) => [styles.guessButton, pressed && styles.buttonPressed]}><Text style={styles.guessButtonText}>猜单</Text></Pressable><Pressable accessibilityRole="button" onPress={() => onGuess("even")} style={({ pressed }) => [styles.guessButton, pressed && styles.buttonPressed]}><Text style={styles.guessButtonText}>猜双</Text></Pressable></View></View></View>;
+  return <View style={styles.lobbyCard}><MaterialIcons name="casino" color={colors.primary} size={22} /><View style={styles.lobbyCopy}><Text style={styles.lobbyTitle}>等待对手猜先</Text><Text style={styles.lobbyText}>系统已模拟握子。对手猜单双后，服务端将公布双方执子。</Text></View></View>;
 }
 
 function Choice({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
   return <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.choice, selected && styles.choiceSelected, pressed && styles.buttonPressed]}><Text style={[styles.choiceText, selected && styles.choiceTextSelected]}>{label}</Text></Pressable>;
 }
 
-function SettingsModal({ visible, difficulty, setDifficulty, showCoordinates, setShowCoordinates, isLan, onClose, onLeave }: { visible: boolean; difficulty: Difficulty; setDifficulty: (value: Difficulty) => void; showCoordinates: boolean; setShowCoordinates: (value: boolean) => void; isLan: boolean; onClose: () => void; onLeave: () => void }) {
-  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}><View style={styles.modalOverlay}><Pressable style={styles.modalBackdrop} onPress={onClose} /><View style={styles.sheet}><View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View><Text style={styles.sheetTitle}>对局设置</Text><Text style={styles.sheetSubtitle}>{isLan ? "局域网对局以服务器为准" : "变化将作用于下一手 AI"}</Text></View><Pressable accessibilityRole="button" onPress={onClose} style={styles.closeButton}><MaterialIcons name="close" size={22} color="#17231F" /></Pressable></View>{!isLan && <><Text style={styles.fieldLabel}>AI 难度</Text><View style={styles.optionRow}>{(Object.keys(difficultyLabels) as Difficulty[]).map((level) => <Choice key={level} label={difficultyLabels[level]} selected={difficulty === level} onPress={() => { setDifficulty(level); haptic.light(); }} />)}</View></>}<View style={styles.settingLine}><View><Text style={styles.settingTitle}>显示坐标</Text><Text style={styles.settingDetail}>在棋盘顶部显示列坐标</Text></View><Switch value={showCoordinates} onValueChange={(value) => { setShowCoordinates(value); haptic.light(); }} trackColor={{ false: "#DDD7CA", true: "#83C4B6" }} thumbColor={showCoordinates ? "#167A67" : "#FFFFFF"} /></View><Pressable accessibilityRole="button" onPress={onLeave} style={({ pressed }) => [styles.leaveButton, pressed && styles.buttonPressed]}><MaterialIcons name="logout" size={19} color="#B84A3D" /><Text style={styles.leaveButtonText}>{isLan ? "离开房间" : "返回首页"}</Text></Pressable></View></View></Modal>;
+function Sheet({ visible, title, subtitle, onClose, closeDisabled = false, children }: { visible: boolean; title: string; subtitle: string; onClose: () => void; closeDisabled?: boolean; children: React.ReactNode }) {
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
+  return <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}><View style={styles.modalOverlay}><Pressable style={styles.modalBackdrop} onPress={closeDisabled ? undefined : onClose} /><View style={styles.sheet}><View style={styles.sheetHandle} /><View style={styles.sheetHeader}><View style={styles.sheetHeaderCopy}><Text style={styles.sheetTitle}>{title}</Text><Text style={styles.sheetSubtitle}>{subtitle}</Text></View><Pressable accessibilityRole="button" disabled={closeDisabled} onPress={onClose} style={styles.closeButton}><MaterialIcons name="close" size={22} color={colors.foreground} /></Pressable></View><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheetScrollContent}>{children}</ScrollView></View></View></Modal>;
 }
 
 function ResultModal({ visible, game, humanStone, onClose, onRestart, onHome }: { visible: boolean; game: GoGame; humanStone: Stone; onClose: () => void; onRestart: () => void; onHome: () => void }) {
+  const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark");
   const result = game.result;
   const won = result?.winner === humanStone;
-  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}><View style={styles.resultOverlay}><View style={styles.resultCard}>{result ? <><View style={[styles.resultIcon, { backgroundColor: won ? "#E1F0EB" : "#F7E8E4" }]}><MaterialIcons name={won ? "emoji-events" : "flag"} color={won ? "#167A67" : "#B84A3D"} size={31} /></View><Text style={styles.resultTitle}>{won ? "本局获胜" : "本局结束"}</Text><Text style={styles.resultSummary}>{stoneLabel(result.winner)}胜 {result.margin.toFixed(1)} 目</Text><View style={styles.scoreRow}><ScoreItem color="#17231F" label="黑" value={result.black.toFixed(1)} /><View style={styles.scoreDivider} /><ScoreItem color="#F8F5EE" label="白（贴 6.5）" value={result.white.toFixed(1)} light /></View><Text style={styles.resultHint}>采用简化数子：棋子与围空合计，白方贴 6.5 目。</Text></> : <><View style={[styles.resultIcon, { backgroundColor: "#F2EEE4" }]}><MaterialIcons name="info-outline" color="#B97822" size={31} /></View><Text style={styles.resultTitle}>尚未终局</Text><Text style={styles.resultHint}>双方连续停一手后，即可进行数子并显示结果。</Text></>}<Pressable accessibilityRole="button" onPress={result ? onRestart : onClose} style={({ pressed }) => [styles.primaryButton, styles.resultPrimary, pressed && styles.buttonPressed]}><Text style={styles.primaryButtonText}>{result ? "再来一局" : "继续对局"}</Text></Pressable><Pressable accessibilityRole="button" onPress={onHome} style={({ pressed }) => [styles.resultSecondary, pressed && styles.buttonPressed]}><Text style={styles.resultSecondaryText}>返回首页</Text></Pressable></View></View></Modal>;
+  return <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}><View style={styles.resultOverlay}><View style={styles.resultCard}>{result ? <><View style={[styles.resultIcon, { backgroundColor: won ? colors.success : colors.error }]}><MaterialIcons name={won ? "emoji-events" : "flag"} color={colors.background} size={31} /></View><Text style={styles.resultTitle}>{won ? "本局获胜" : "本局结束"}</Text><Text style={styles.resultSummary}>{stoneLabel(result.winner)}胜 {result.margin.toFixed(1)} 目</Text><View style={styles.scoreRow}><ScoreItem color="#101713" label="黑" value={result.black.toFixed(1)} /><View style={styles.scoreDivider} /><ScoreItem color="#FFFDF7" label="白（贴 6.5）" value={result.white.toFixed(1)} light /></View><Text style={styles.resultHint}>采用简化数子：棋子与围空合计，白方贴 6.5 目。</Text></> : <><View style={[styles.resultIcon, { backgroundColor: colors.warning }]}><MaterialIcons name="info-outline" color={colors.background} size={31} /></View><Text style={styles.resultTitle}>尚未终局</Text><Text style={styles.resultHint}>双方连续停一手后，即可进行数子并显示结果。</Text></>}<Pressable accessibilityRole="button" onPress={result ? onRestart : onClose} style={({ pressed }) => [styles.primaryButton, styles.resultPrimary, pressed && styles.buttonPressed]}><Text style={styles.primaryButtonText}>{result ? "再来一局" : "继续对局"}</Text></Pressable><Pressable accessibilityRole="button" onPress={onHome} style={({ pressed }) => [styles.resultSecondary, pressed && styles.buttonPressed]}><Text style={styles.resultSecondaryText}>返回首页</Text></Pressable></View></View></Modal>;
 }
 
-function ScoreItem({ color, label, value, light = false }: { color: string; label: string; value: string; light?: boolean }) { return <View style={styles.scoreItem}><View style={[styles.scoreStone, { backgroundColor: color, borderColor: light ? "#CBC4B7" : color }]} /><Text style={styles.scoreLabel}>{label}</Text><Text style={styles.scoreValue}>{value}</Text></View>; }
+function ScoreItem({ color, label, value, light = false }: { color: string; label: string; value: string; light?: boolean }) { const colors = useColors(); const { colorScheme } = useThemeContext(); const styles = makeStyles(colors, colorScheme === "dark"); return <View style={styles.scoreItem}><View style={[styles.scoreStone, { backgroundColor: color, borderColor: light ? colors.border : color }]} /><Text style={styles.scoreLabel}>{label}</Text><Text style={styles.scoreValue}>{value}</Text></View>; }
 
-const styles = StyleSheet.create({
-  homeContent: { paddingTop: 10, paddingBottom: 34, gap: 22 },
-  homeHeader: { flexDirection: "row", alignItems: "center", gap: 11, marginTop: 3 },
-  mark: { width: 42, height: 42, borderRadius: 14, backgroundColor: "#17231F", alignItems: "center", justifyContent: "center" },
-  markText: { color: "#D9AF70", fontSize: 22, fontWeight: "800" },
-  eyebrow: { color: "#6B746C", fontSize: 12, fontWeight: "600", letterSpacing: 0.5 },
-  homeTitle: { color: "#17231F", fontSize: 27, lineHeight: 34, fontWeight: "800", letterSpacing: 0.2 },
-  heroCard: { backgroundColor: "#17231F", borderRadius: 28, padding: 25, minHeight: 260, overflow: "hidden", shadowColor: "#17231F", shadowOpacity: 0.19, shadowOffset: { width: 0, height: 10 }, shadowRadius: 18, elevation: 5 },
-  heroSeal: { position: "absolute", right: 22, top: 23, width: 76, height: 76, borderRadius: 22, borderWidth: 1, borderColor: "rgba(217,175,112,0.55)", alignItems: "center", justifyContent: "center", transform: [{ rotate: "9deg" }] },
-  heroSealText: { fontSize: 43, color: "#D9AF70", fontWeight: "700" },
-  heroTitle: { color: "#F7F5EF", fontWeight: "800", fontSize: 29, lineHeight: 37, marginTop: 66 },
-  heroText: { color: "#C4CEC5", fontSize: 14, lineHeight: 21, marginTop: 6, maxWidth: "75%" },
-  primaryButton: { height: 51, borderRadius: 17, backgroundColor: "#167A67", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 22 },
-  lanButton: { height: 45, borderRadius: 17, borderWidth: 1, borderColor: "rgba(217,175,112,0.56)", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 10 },
-  lanButtonText: { color: "#D9AF70", fontSize: 14, fontWeight: "800" },
-  primaryButtonText: { color: "#F7F5EF", fontSize: 16, fontWeight: "800" },
-  buttonPressed: { opacity: 0.86, transform: [{ scale: 0.98 }] },
-  sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 3 },
-  sectionTitle: { color: "#17231F", fontSize: 18, fontWeight: "800" },
-  sectionHint: { color: "#6B746C", fontSize: 12 },
-  statsRow: { flexDirection: "row", gap: 9 },
-  statCard: { flex: 1, minHeight: 99, borderRadius: 18, backgroundColor: "#FFFCF5", padding: 13, borderWidth: 1, borderColor: "#E6E0D4", justifyContent: "space-between" },
-  statValue: { color: "#17231F", fontSize: 24, fontWeight: "800", marginTop: 4 },
-  statValueCompact: { fontSize: 16, marginTop: 8 },
-  statLabel: { color: "#6B746C", fontSize: 11, fontWeight: "600" },
-  tipCard: { flexDirection: "row", gap: 11, padding: 16, backgroundColor: "#F2EEE4", borderRadius: 18, alignItems: "flex-start" },
-  tipCopy: { flex: 1, gap: 3 }, tipTitle: { color: "#17231F", fontSize: 13, fontWeight: "800" }, tipText: { color: "#6B746C", fontSize: 12, lineHeight: 18 },
-  gameHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 5, paddingBottom: 12 },
-  iconButton: { height: 39, width: 39, borderRadius: 13, backgroundColor: "#FFFCF5", borderWidth: 1, borderColor: "#E1DBCF", alignItems: "center", justifyContent: "center" }, iconPressed: { opacity: 0.65 },
-  gameTitleWrap: { alignItems: "center" }, gameTitle: { color: "#17231F", fontSize: 16, fontWeight: "800" }, gameSubTitle: { color: "#6B746C", fontSize: 11, marginTop: 2 },
-  playerPanel: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 },
-  playerBadge: { flexDirection: "row", alignItems: "center", gap: 8, width: "37%" }, playerBadgeRight: { justifyContent: "flex-end" },
-  playerStone: { width: 28, height: 28, borderRadius: 14, borderWidth: 1.2 }, activeStone: { borderWidth: 3, borderColor: "#167A67" },
-  playerName: { color: "#17231F", fontSize: 12, fontWeight: "800" }, captureText: { color: "#6B746C", fontSize: 11, marginTop: 2 },
-  turnPill: { backgroundColor: "#E1F0EB", paddingVertical: 5, paddingHorizontal: 9, borderRadius: 10 }, turnText: { color: "#167A67", fontSize: 11, fontWeight: "800" },
-  boardSection: { flex: 1, justifyContent: "center", minHeight: 265 },
-  statusLine: { flexDirection: "row", alignItems: "center", justifyContent: "center", height: 32, gap: 7 }, statusDot: { width: 7, height: 7, borderRadius: 4 }, statusText: { color: "#6B746C", fontSize: 12, maxWidth: "86%" },
-  actionRow: { flexDirection: "row", gap: 9, paddingBottom: 12 },
-  actionButton: { flex: 1, height: 58, borderRadius: 17, backgroundColor: "#FFFCF5", borderWidth: 1, borderColor: "#DDD7CA", alignItems: "center", justifyContent: "center", gap: 3 }, actionButtonAccent: { backgroundColor: "#167A67", borderColor: "#167A67" }, actionButtonDisabled: { opacity: 0.45 }, actionLabel: { color: "#17231F", fontSize: 11, fontWeight: "800" }, actionLabelAccent: { color: "#F7F5EF" },
-  modalOverlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(23,35,31,0.34)" }, modalBackdrop: { ...StyleSheet.absoluteFillObject },
-  sheet: { backgroundColor: "#F7F5EF", borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingBottom: 30, paddingTop: 11, maxHeight: "91%" }, sheetHandle: { width: 38, height: 4, borderRadius: 3, backgroundColor: "#C9C2B6", alignSelf: "center", marginBottom: 16 },
-  sheetHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }, sheetTitle: { color: "#17231F", fontSize: 22, fontWeight: "800" }, sheetSubtitle: { color: "#6B746C", fontSize: 12, marginTop: 3 }, closeButton: { width: 38, height: 38, borderRadius: 19, backgroundColor: "#EEE9DF", alignItems: "center", justifyContent: "center" },
-  fieldLabel: { color: "#17231F", fontSize: 13, fontWeight: "800", marginBottom: 9, marginTop: 14 }, optionRow: { flexDirection: "row", gap: 8 },
-  textInput: { minHeight: 48, borderRadius: 13, borderWidth: 1, borderColor: "#D9D2C5", backgroundColor: "#FFFCF5", color: "#17231F", fontSize: 14, paddingHorizontal: 13 }, inputHint: { color: "#6B746C", fontSize: 11, lineHeight: 16, marginTop: 7 }, roomCodeInput: { letterSpacing: 4, fontSize: 18, fontWeight: "800", textAlign: "center" },
-  choice: { flex: 1, minHeight: 43, borderWidth: 1, borderColor: "#D9D2C5", backgroundColor: "#FFFCF5", alignItems: "center", justifyContent: "center", borderRadius: 13, paddingHorizontal: 7 }, choiceSelected: { borderColor: "#167A67", backgroundColor: "#E1F0EB" }, choiceText: { color: "#5D665E", fontSize: 12, fontWeight: "700" }, choiceTextSelected: { color: "#167A67" },
-  difficultyStack: { gap: 7 }, difficultyOption: { minHeight: 57, borderRadius: 14, borderWidth: 1, borderColor: "#DDD7CA", backgroundColor: "#FFFCF5", paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, difficultyOptionSelected: { borderColor: "#167A67", backgroundColor: "#EDF6F2" }, difficultyName: { color: "#17231F", fontSize: 14, fontWeight: "800" }, difficultyDesc: { color: "#6B746C", fontSize: 11, marginTop: 2 }, sheetAction: { marginTop: 24 },
-  settingLine: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 17, marginTop: 10, borderTopWidth: 1, borderBottomWidth: 1, borderColor: "#E2DCD1" }, settingTitle: { color: "#17231F", fontSize: 14, fontWeight: "800" }, settingDetail: { color: "#6B746C", fontSize: 11, marginTop: 3 }, leaveButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, height: 48, marginTop: 22, borderRadius: 15, borderWidth: 1, borderColor: "#E4BCB5", backgroundColor: "#FFF8F6" }, leaveButtonText: { color: "#B84A3D", fontSize: 14, fontWeight: "800" },
-  resultOverlay: { flex: 1, backgroundColor: "rgba(23,35,31,0.45)", padding: 23, justifyContent: "center" }, resultCard: { backgroundColor: "#F7F5EF", borderRadius: 26, padding: 24, alignItems: "center" }, resultIcon: { width: 67, height: 67, borderRadius: 34, alignItems: "center", justifyContent: "center" }, resultTitle: { color: "#17231F", fontWeight: "800", fontSize: 23, marginTop: 13 }, resultSummary: { color: "#167A67", fontWeight: "800", fontSize: 15, marginTop: 4 }, scoreRow: { flexDirection: "row", width: "100%", backgroundColor: "#FFFCF5", borderRadius: 16, marginTop: 19, padding: 13, alignItems: "center", justifyContent: "space-evenly" }, scoreItem: { alignItems: "center", gap: 4, flex: 1 }, scoreStone: { width: 18, height: 18, borderRadius: 9, borderWidth: 1 }, scoreLabel: { color: "#6B746C", fontSize: 11 }, scoreValue: { color: "#17231F", fontSize: 16, fontWeight: "800" }, scoreDivider: { height: 38, width: 1, backgroundColor: "#E5DED3" }, resultHint: { textAlign: "center", color: "#6B746C", fontSize: 11, lineHeight: 16, marginTop: 16 }, resultPrimary: { width: "100%", marginTop: 21 }, resultSecondary: { height: 42, justifyContent: "center", alignItems: "center", marginTop: 5 }, resultSecondaryText: { color: "#6B746C", fontSize: 13, fontWeight: "800" },
-});
+function makeStyles(c: ThemeColorPalette, dark: boolean) {
+  const hero = dark ? "#18342A" : "#17231F";
+  const heroText = dark ? "#F6FBF7" : "#F7F5EF";
+  const heroMuted = dark ? "#D2E2D8" : "#C4CEC5";
+  const gold = dark ? "#F0C778" : "#D9AF70";
+  const selectedSurface = dark ? "#1D3D31" : "#E1F0EB";
+  const softSurface = dark ? "#14231D" : "#F2EEE4";
+  return StyleSheet.create({
+    homeContent: { paddingTop: 10, paddingBottom: 36, gap: 18 }, homeHeader: { flexDirection: "row", alignItems: "center", gap: 11, marginTop: 3 }, homeBrand: { flex: 1 }, mark: { width: 42, height: 42, borderRadius: 14, backgroundColor: hero, alignItems: "center", justifyContent: "center" }, markText: { color: gold, fontSize: 22, fontWeight: "800" }, eyebrow: { color: c.muted, fontSize: 12, fontWeight: "700", letterSpacing: 0.5 }, homeTitle: { color: c.foreground, fontSize: 27, lineHeight: 34, fontWeight: "800", letterSpacing: 0.2 }, heroCard: { backgroundColor: hero, borderRadius: 28, padding: 25, minHeight: 267, overflow: "hidden", shadowColor: "#000000", shadowOpacity: dark ? 0.35 : 0.19, shadowOffset: { width: 0, height: 10 }, shadowRadius: 18, elevation: 5 }, heroSeal: { position: "absolute", right: 22, top: 23, width: 76, height: 76, borderRadius: 22, borderWidth: 1, borderColor: `${gold}99`, alignItems: "center", justifyContent: "center", transform: [{ rotate: "9deg" }] }, heroSealText: { fontSize: 43, color: gold, fontWeight: "700" }, heroTitle: { color: heroText, fontWeight: "800", fontSize: 29, lineHeight: 37, marginTop: 66 }, heroText: { color: heroMuted, fontSize: 14, lineHeight: 21, marginTop: 6, maxWidth: "76%" }, primaryButton: { height: 51, borderRadius: 17, backgroundColor: c.primary, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 22 }, lanButton: { height: 45, borderRadius: 17, borderWidth: 1.3, borderColor: `${gold}C0`, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, marginTop: 10 }, lanButtonText: { color: gold, fontSize: 14, fontWeight: "800" }, primaryButtonText: { color: c.background, fontSize: 16, fontWeight: "800" }, buttonPressed: { opacity: 0.84, transform: [{ scale: 0.98 }] }, quickSettings: { flexDirection: "row", alignItems: "center", gap: 11, backgroundColor: c.surface, borderColor: c.border, borderWidth: 1, padding: 13, borderRadius: 18 }, quickSettingsIcon: { width: 38, height: 38, borderRadius: 13, alignItems: "center", justifyContent: "center", backgroundColor: selectedSurface }, quickSettingsCopy: { flex: 1 }, quickSettingsTitle: { color: c.foreground, fontSize: 14, fontWeight: "800" }, quickSettingsText: { color: c.muted, fontSize: 11, marginTop: 3, lineHeight: 16 }, sectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 3 }, sectionTitle: { color: c.foreground, fontSize: 18, fontWeight: "800" }, sectionHint: { color: c.muted, fontSize: 12, fontWeight: "600" }, statsRow: { flexDirection: "row", gap: 9 }, statCard: { flex: 1, minHeight: 99, borderRadius: 18, backgroundColor: c.surface, padding: 13, borderWidth: 1, borderColor: c.border, justifyContent: "space-between" }, statValue: { color: c.foreground, fontSize: 24, fontWeight: "800", marginTop: 4 }, statValueCompact: { fontSize: 16, marginTop: 8 }, statLabel: { color: c.muted, fontSize: 11, fontWeight: "700" }, tipCard: { flexDirection: "row", gap: 11, padding: 16, backgroundColor: softSurface, borderColor: c.border, borderWidth: dark ? 1 : 0, borderRadius: 18, alignItems: "flex-start" }, tipCopy: { flex: 1, gap: 3 }, tipTitle: { color: c.foreground, fontSize: 13, fontWeight: "800" }, tipText: { color: c.muted, fontSize: 12, lineHeight: 18 }, gameHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingTop: 5, paddingBottom: 12 }, iconButton: { height: 41, width: 41, borderRadius: 13, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, alignItems: "center", justifyContent: "center" }, iconPressed: { opacity: 0.65 }, gameTitleWrap: { alignItems: "center", flex: 1 }, gameTitle: { color: c.foreground, fontSize: 16, fontWeight: "800" }, gameSubTitle: { color: c.muted, fontSize: 11, marginTop: 2 }, playerPanel: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }, playerBadge: { flexDirection: "row", alignItems: "center", gap: 8, width: "37%" }, playerBadgeRight: { justifyContent: "flex-end" }, playerStone: { width: 28, height: 28, borderRadius: 14, borderWidth: 1.2 }, activeStone: { borderWidth: 3, borderColor: c.primary }, playerName: { color: c.foreground, fontSize: 12, fontWeight: "800" }, captureText: { color: c.muted, fontSize: 11, marginTop: 2 }, turnPill: { backgroundColor: selectedSurface, paddingVertical: 5, paddingHorizontal: 9, borderRadius: 10 }, turnText: { color: c.primary, fontSize: 11, fontWeight: "800" }, lobbyCard: { flexDirection: "row", gap: 10, padding: 12, backgroundColor: c.surface, borderColor: c.border, borderWidth: 1, borderRadius: 16, alignItems: "flex-start", marginBottom: 4 }, lobbyCopy: { flex: 1 }, lobbyTitle: { color: c.foreground, fontSize: 13, fontWeight: "800" }, lobbyText: { color: c.muted, fontSize: 11, lineHeight: 16, marginTop: 3 }, guessRow: { flexDirection: "row", gap: 8, marginTop: 10 }, guessButton: { flex: 1, minHeight: 38, borderRadius: 12, borderColor: c.primary, borderWidth: 1, alignItems: "center", justifyContent: "center", backgroundColor: selectedSurface }, guessButtonText: { color: c.primary, fontSize: 13, fontWeight: "800" }, boardSection: { flex: 1, justifyContent: "center", minHeight: 265 }, statusLine: { flexDirection: "row", alignItems: "center", justifyContent: "center", height: 32, gap: 7 }, statusDot: { width: 7, height: 7, borderRadius: 4 }, statusText: { color: c.muted, fontSize: 12, maxWidth: "86%", fontWeight: "600" }, actionRow: { flexDirection: "row", gap: 9, paddingBottom: 12 }, actionButton: { flex: 1, height: 58, borderRadius: 17, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, alignItems: "center", justifyContent: "center", gap: 3 }, actionButtonAccent: { backgroundColor: c.primary, borderColor: c.primary }, actionButtonDisabled: { opacity: 0.42 }, actionLabel: { color: c.foreground, fontSize: 11, fontWeight: "800" }, actionLabelAccent: { color: c.background }, modalOverlay: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.56)" }, modalBackdrop: { ...StyleSheet.absoluteFillObject }, sheet: { backgroundColor: c.background, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingBottom: 26, paddingTop: 11, maxHeight: "91%", borderTopWidth: 1, borderColor: c.border }, sheetHandle: { width: 38, height: 4, borderRadius: 3, backgroundColor: c.border, alignSelf: "center", marginBottom: 16 }, sheetHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14, gap: 12 }, sheetHeaderCopy: { flex: 1 }, sheetTitle: { color: c.foreground, fontSize: 22, fontWeight: "800" }, sheetSubtitle: { color: c.muted, fontSize: 12, lineHeight: 17, marginTop: 3 }, closeButton: { width: 38, height: 38, borderRadius: 19, backgroundColor: c.surface, borderColor: c.border, borderWidth: 1, alignItems: "center", justifyContent: "center" }, sheetScrollContent: { paddingBottom: 2 }, fieldLabel: { color: c.foreground, fontSize: 13, fontWeight: "800", marginBottom: 9, marginTop: 13 }, settingCaption: { color: c.muted, fontSize: 11, lineHeight: 16, marginTop: 7 }, optionRow: { flexDirection: "row", gap: 8 }, textInput: { minHeight: 49, borderRadius: 13, borderWidth: 1.2, borderColor: c.border, backgroundColor: c.surface, color: c.foreground, fontSize: 14, paddingHorizontal: 13 }, inputHint: { color: c.muted, fontSize: 11, lineHeight: 16, marginTop: 7 }, roomCodeInput: { letterSpacing: 4, fontSize: 18, fontWeight: "800", textAlign: "center" }, choice: { flex: 1, minHeight: 43, borderWidth: 1.2, borderColor: c.border, backgroundColor: c.surface, alignItems: "center", justifyContent: "center", borderRadius: 13, paddingHorizontal: 7 }, choiceSelected: { borderColor: c.primary, backgroundColor: selectedSurface }, choiceText: { color: c.foreground, fontSize: 12, fontWeight: "700" }, choiceTextSelected: { color: c.primary }, difficultyStack: { gap: 7 }, difficultyOption: { minHeight: 60, borderRadius: 14, borderWidth: 1.2, borderColor: c.border, backgroundColor: c.surface, paddingHorizontal: 14, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }, difficultyOptionSelected: { borderColor: c.primary, backgroundColor: selectedSurface }, difficultyCopy: { flex: 1 }, difficultyName: { color: c.foreground, fontSize: 14, fontWeight: "800" }, difficultyDesc: { color: c.muted, fontSize: 11, lineHeight: 16, marginTop: 2 }, sheetAction: { marginTop: 22 }, settingLine: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 14, paddingVertical: 16, borderBottomWidth: 1, borderColor: c.border }, settingCopy: { flex: 1 }, settingTitle: { color: c.foreground, fontSize: 14, fontWeight: "800" }, settingDetail: { color: c.muted, fontSize: 11, lineHeight: 16, marginTop: 3 }, ruleEntry: { flexDirection: "row", alignItems: "center", gap: 11, paddingVertical: 13, borderBottomWidth: 1, borderColor: c.border }, ruleEntryIcon: { width: 37, height: 37, borderRadius: 12, backgroundColor: selectedSurface, alignItems: "center", justifyContent: "center" }, ruleEntryCopy: { flex: 1 }, ruleEntryTitle: { color: c.foreground, fontSize: 14, fontWeight: "800" }, ruleEntryText: { color: c.muted, fontSize: 11, lineHeight: 16, marginTop: 2 }, rulesIntro: { flexDirection: "row", gap: 10, padding: 13, backgroundColor: selectedSurface, borderRadius: 15, alignItems: "center", marginTop: 4 }, rulesIntroText: { flex: 1, color: c.foreground, fontSize: 12, lineHeight: 17, fontWeight: "600" }, ruleCard: { flexDirection: "row", gap: 11, paddingVertical: 14, borderBottomWidth: 1, borderColor: c.border }, ruleIndex: { color: c.primary, fontSize: 13, fontWeight: "900", width: 26 }, ruleCopy: { flex: 1 }, ruleTitle: { color: c.foreground, fontSize: 14, fontWeight: "800" }, ruleText: { color: c.muted, fontSize: 12, lineHeight: 18, marginTop: 3 }, secondaryButton: { height: 47, borderRadius: 15, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface, marginTop: 18, flexDirection: "row", gap: 7, alignItems: "center", justifyContent: "center" }, secondaryButtonText: { color: c.foreground, fontSize: 14, fontWeight: "800" }, leaveButton: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 7, height: 48, marginTop: 22, borderRadius: 15, borderWidth: 1, borderColor: c.error, backgroundColor: dark ? "#351F1C" : "#FFF8F6" }, leaveButtonText: { color: c.error, fontSize: 14, fontWeight: "800" }, resultOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.62)", padding: 23, justifyContent: "center" }, resultCard: { backgroundColor: c.background, borderRadius: 26, padding: 24, alignItems: "center", borderWidth: 1, borderColor: c.border }, resultIcon: { width: 67, height: 67, borderRadius: 34, alignItems: "center", justifyContent: "center" }, resultTitle: { color: c.foreground, fontWeight: "800", fontSize: 23, marginTop: 13 }, resultSummary: { color: c.primary, fontWeight: "800", fontSize: 15, marginTop: 4 }, scoreRow: { flexDirection: "row", width: "100%", backgroundColor: c.surface, borderColor: c.border, borderWidth: 1, borderRadius: 16, marginTop: 19, padding: 13, alignItems: "center", justifyContent: "space-evenly" }, scoreItem: { alignItems: "center", gap: 4, flex: 1 }, scoreStone: { width: 18, height: 18, borderRadius: 9, borderWidth: 1 }, scoreLabel: { color: c.muted, fontSize: 11 }, scoreValue: { color: c.foreground, fontSize: 16, fontWeight: "800" }, scoreDivider: { height: 38, width: 1, backgroundColor: c.border }, resultHint: { textAlign: "center", color: c.muted, fontSize: 11, lineHeight: 16, marginTop: 16 }, resultPrimary: { width: "100%", marginTop: 21 }, resultSecondary: { height: 42, justifyContent: "center", alignItems: "center", marginTop: 5 }, resultSecondaryText: { color: c.muted, fontSize: 13, fontWeight: "800" },
+  });
+}

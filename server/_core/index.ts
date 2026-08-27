@@ -80,8 +80,9 @@ async function startServer() {
     console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
   }
 
-  server.listen(port, () => {
-    console.log(`[api] server listening on port ${port}`);
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`[api] LAN server listening on 0.0.0.0:${port}`);
+    console.log(`[api] 手机上请填写：电脑的局域网 IPv4 地址:${port}，不要填写 localhost 或 127.0.0.1`);
   });
 }
 

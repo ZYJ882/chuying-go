@@ -1,3 +1,4 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Appearance, View, useColorScheme as useSystemColorScheme } from "react-native";
 import { colorScheme as nativewindColorScheme, vars } from "nativewind";
@@ -9,6 +10,7 @@ type ThemeContextValue = {
   setColorScheme: (scheme: ColorScheme) => void;
 };
 
+const THEME_STORAGE_KEY = "chuying-go-theme";
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
@@ -22,46 +24,45 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       const root = document.documentElement;
       root.dataset.theme = scheme;
       root.classList.toggle("dark", scheme === "dark");
-      const palette = SchemeColors[scheme];
-      Object.entries(palette).forEach(([token, value]) => {
+      Object.entries(SchemeColors[scheme]).forEach(([token, value]) => {
         root.style.setProperty(`--color-${token}`, value);
       });
     }
   }, []);
 
+  useEffect(() => {
+    AsyncStorage.getItem(THEME_STORAGE_KEY)
+      .then((saved) => {
+        if (saved === "light" || saved === "dark") setColorSchemeState(saved);
+      })
+      .catch(() => undefined);
+  }, []);
+
   const setColorScheme = useCallback((scheme: ColorScheme) => {
     setColorSchemeState(scheme);
-    applyScheme(scheme);
-  }, [applyScheme]);
+    AsyncStorage.setItem(THEME_STORAGE_KEY, scheme).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     applyScheme(colorScheme);
   }, [applyScheme, colorScheme]);
 
   const themeVariables = useMemo(
-    () =>
-      vars({
-        "color-primary": SchemeColors[colorScheme].primary,
-        "color-background": SchemeColors[colorScheme].background,
-        "color-surface": SchemeColors[colorScheme].surface,
-        "color-foreground": SchemeColors[colorScheme].foreground,
-        "color-muted": SchemeColors[colorScheme].muted,
-        "color-border": SchemeColors[colorScheme].border,
-        "color-success": SchemeColors[colorScheme].success,
-        "color-warning": SchemeColors[colorScheme].warning,
-        "color-error": SchemeColors[colorScheme].error,
-      }),
+    () => vars({
+      "color-primary": SchemeColors[colorScheme].primary,
+      "color-background": SchemeColors[colorScheme].background,
+      "color-surface": SchemeColors[colorScheme].surface,
+      "color-foreground": SchemeColors[colorScheme].foreground,
+      "color-muted": SchemeColors[colorScheme].muted,
+      "color-border": SchemeColors[colorScheme].border,
+      "color-success": SchemeColors[colorScheme].success,
+      "color-warning": SchemeColors[colorScheme].warning,
+      "color-error": SchemeColors[colorScheme].error,
+    }),
     [colorScheme],
   );
 
-  const value = useMemo(
-    () => ({
-      colorScheme,
-      setColorScheme,
-    }),
-    [colorScheme, setColorScheme],
-  );
-  console.log(value, themeVariables)
+  const value = useMemo(() => ({ colorScheme, setColorScheme }), [colorScheme, setColorScheme]);
 
   return (
     <ThemeContext.Provider value={value}>
@@ -72,8 +73,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
 export function useThemeContext(): ThemeContextValue {
   const ctx = useContext(ThemeContext);
-  if (!ctx) {
-    throw new Error("useThemeContext must be used within ThemeProvider");
-  }
+  if (!ctx) throw new Error("useThemeContext must be used within ThemeProvider");
   return ctx;
 }
