@@ -72,3 +72,12 @@ Thumbs.db
 
 # Local benchmark and build diagnostics
 /ai-benchmark-v1.2-output.json
+
+# Offline AI experimental artifacts (published as release assets, not Git blobs)
+assets/models/*.onnx
+modules/expo-go-onnx/assets/models/*.onnx
+modules/expo-go-onnx/android/src/main/assets/models/*.onnx
+scripts/prebuilt-android-release/
+android/local.properties
+modules/*/android/build/
+modules/*/android/.gradle/

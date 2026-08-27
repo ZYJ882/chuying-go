@@ -1,0 +1,7 @@
+{
+  "name": "expo-go-onnx",
+  "version": "0.1.0",
+  "description": "本地 KataGo ONNX 实验模块",
+  "main": "src/index.ts",
+  "private": true
+}
