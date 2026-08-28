@@ -26,3 +26,5 @@ pnpm dev:server
 v1.4.0 已通过 TypeScript 类型检查、Expo ESLint 代码规范检查，以及围棋规则和局域网端到端测试。端到端覆盖创建房间、加入、模拟猜先、执子重分配、服务端权威落子、连续停一手、猜先前退出后重新加入与断线恢复。
 
 | v1.5.0 | 6 | 正式版加入可滚动的围棋详细规则：棋盘与目标、气与棋串、提子、禁入点、打劫、停手与终局、简化中国数子与 6.5 贴目、常用棋形术语；同时在对局设置中支持随时查看。 | `chuying-go-v1.5.0-detailed-rules.apk` |
+
+| v1.6.0 | 7 | 正式版携带量化 KataGo 派生 UINT8 ONNX 模型与 Android 原生 ONNX Runtime；新增“离线 AI 本地诊断”，可在设备本地执行 policy/value 前向推理。详细围棋规则继续保留。完整 MCTS 强 AI 尚在后续校准阶段。 | `chuying-go-v1.6.0-offline-ai.apk` |

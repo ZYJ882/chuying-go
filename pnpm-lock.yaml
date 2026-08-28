@@ -65,6 +65,9 @@ importers:
       expo-font:
         specifier: ~14.0.10
         version: 14.0.10(expo@54.0.29)(react-native@0.81.5(@babel/core@7.28.5)(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)
+      expo-go-onnx:
+        specifier: file:./modules/expo-go-onnx
+        version: file:modules/expo-go-onnx
       expo-haptics:
         specifier: ~15.0.8
         version: 15.0.8(expo@54.0.29)
@@ -3609,6 +3612,9 @@ packages:
       expo: '*'
       react: '*'
       react-native: '*'
+
+  expo-go-onnx@file:modules/expo-go-onnx:
+    resolution: {directory: modules/expo-go-onnx, type: directory}
 
   expo-haptics@15.0.8:
     resolution: {integrity: sha512-lftutojy8Qs8zaDzzjwM3gKHFZ8bOOEZDCkmh2Ddpe95Ra6kt2izeOfOfKuP/QEh0MZ1j9TfqippyHdRd1ZM9g==}
@@ -9953,6 +9959,8 @@ snapshots:
       fontfaceobserver: 2.3.0
       react: 19.1.0
       react-native: 0.81.5(@babel/core@7.28.5)(@types/react@19.1.17)(react@19.1.0)
+
+  expo-go-onnx@file:modules/expo-go-onnx: {}
 
   expo-haptics@15.0.8(expo@54.0.29):
     dependencies:

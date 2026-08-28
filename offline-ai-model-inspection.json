@@ -1,0 +1,249 @@
+{
+  "file": "kata1-b28c512nbt-adam-s11165M-d5387M.uint8.onnx",
+  "size_bytes": 75176902,
+  "sha256": "d9ea9db19c59f3934ef566abb8d296b3e94a22916a88352810499d02c88c5828",
+  "ir_version": 8,
+  "opset": [
+    {
+      "domain": "ai.onnx",
+      "version": 17
+    },
+    {
+      "domain": "ai.onnx.ml",
+      "version": 5
+    },
+    {
+      "domain": "ai.onnx.training",
+      "version": 1
+    },
+    {
+      "domain": "ai.onnx.preview.training",
+      "version": 1
+    },
+    {
+      "domain": "com.microsoft",
+      "version": 1
+    },
+    {
+      "domain": "com.microsoft.experimental",
+      "version": 1
+    },
+    {
+      "domain": "com.microsoft.nchwc",
+      "version": 1
+    },
+    {
+      "domain": "org.pytorch.aten",
+      "version": 1
+    }
+  ],
+  "inputs": [
+    {
+      "name": "bin_input",
+      "shape": [
+        "batch_size",
+        22,
+        "height",
+        "width"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "global_input",
+      "shape": [
+        "batch_size",
+        19
+      ],
+      "element_type": 1
+    }
+  ],
+  "outputs": [
+    {
+      "name": "policy",
+      "shape": [
+        "batch_size",
+        6,
+        "height*width + 1"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "value",
+      "shape": [
+        "batch_size",
+        3
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "miscvalue",
+      "shape": [
+        "batch_size",
+        10
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "moremiscvalue",
+      "shape": [
+        "batch_size",
+        8
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "ownership",
+      "shape": [
+        "batch_size",
+        1,
+        "height",
+        "width"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "scoring",
+      "shape": [
+        "batch_size",
+        1,
+        "height",
+        "width"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "futurepos",
+      "shape": [
+        "batch_size",
+        2,
+        "height",
+        "width"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "seki",
+      "shape": [
+        "batch_size",
+        4,
+        "height",
+        "width"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "scorebelief",
+      "shape": [
+        "batch_size",
+        842
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "2724",
+      "shape": [
+        "batch_size",
+        6,
+        "height*width + 1"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "2750",
+      "shape": [
+        "batch_size",
+        3
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "2751",
+      "shape": [
+        "batch_size",
+        10
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "2752",
+      "shape": [
+        "batch_size",
+        8
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "2754",
+      "shape": [
+        "batch_size",
+        1,
+        "height",
+        "width"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "2756",
+      "shape": [
+        "batch_size",
+        1,
+        "height",
+        "width"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "2758",
+      "shape": [
+        "batch_size",
+        2,
+        "height",
+        "width"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "2760",
+      "shape": [
+        "batch_size",
+        4,
+        "height",
+        "width"
+      ],
+      "element_type": 1
+    },
+    {
+      "name": "2813",
+      "shape": [
+        "batch_size",
+        842
+      ],
+      "element_type": 1
+    }
+  ],
+  "node_count": 2613,
+  "operator_counts": {
+    "Reshape": 90,
+    "DynamicQuantizeLinear": 197,
+    "Slice": 2,
+    "Mul": 977,
+    "ConvInteger": 194,
+    "MatMulInteger": 32,
+    "ReduceSum": 14,
+    "Sub": 7,
+    "Cast": 226,
+    "Sqrt": 1,
+    "Unsqueeze": 48,
+    "Div": 16,
+    "Add": 314,
+    "Softplus": 191,
+    "Tanh": 191,
+    "Shape": 11,
+    "Gather": 22,
+    "Concat": 37,
+    "ReduceMax": 11,
+    "Squeeze": 26,
+    "LogSoftmax": 4,
+    "ReduceLogSumExp": 2
+  }
+}

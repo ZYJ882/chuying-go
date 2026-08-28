@@ -11,6 +11,7 @@ import { haptic } from "@/lib/haptics";
 import { BLACK, chooseAIMove, createGame, Difficulty, GoGame, passTurn, Point, Stone, tryPlaceStone, undoRound, WHITE } from "@/lib/go-engine";
 import { LanConnectionStatus, LanGameClient, LanRoomState } from "@/lib/lan-game";
 import { useThemeContext } from "@/lib/theme-provider";
+import ExpoGoOnnx, { type OfflineAIDiagnostic } from "../../modules/expo-go-onnx/src";
 
 type PlayerColor = "black" | "white";
 type GameMode = "ai" | "lan";
@@ -405,11 +406,32 @@ function LanSetupModal({ visible, mode, serverUrl, roomCode, boardSize, connecti
 
 function HomeSettingsModal({ visible, difficulty, setDifficulty, showCoordinates, setShowCoordinates, colorScheme, setColorScheme, onClose }: { visible: boolean; difficulty: Difficulty; setDifficulty: (value: Difficulty) => void; showCoordinates: boolean; setShowCoordinates: (value: boolean) => void; colorScheme: "light" | "dark"; setColorScheme: (value: "light" | "dark") => void; onClose: () => void }) {
   const { colors, styles } = useAppStyles();
-  const [page, setPage] = useState<"settings" | "go" | "app">("settings");
+  const [page, setPage] = useState<"settings" | "go" | "app" | "offline">("settings");
   useEffect(() => { if (!visible) setPage("settings"); }, [visible]);
-  const title = page === "go" ? "围棋规则" : page === "app" ? "软件规则" : "设置";
-  const subtitle = page === "go" ? "完整规则与本应用实际计分方式" : page === "app" ? "人机与局域网对战的使用规则" : "难度、显示与规则说明";
-  return <Sheet visible={visible} onClose={onClose} title={title} subtitle={subtitle}>{page === "settings" ? <><Text style={styles.fieldLabel}>AI 难度</Text><View style={styles.optionRow}>{(Object.keys(difficultyLabels) as Difficulty[]).map((level) => <Choice key={level} label={difficultyLabels[level]} selected={difficulty === level} onPress={() => { setDifficulty(level); haptic.light(); }} />)}</View><Text style={styles.settingCaption}>{difficultyDescription[difficulty]}</Text><View style={styles.settingLine}><View style={styles.settingCopy}><Text style={styles.settingTitle}>深色界面</Text><Text style={styles.settingDetail}>提高夜间使用时的文字、卡片与边框对比度</Text></View><Switch value={colorScheme === "dark"} onValueChange={(value) => { setColorScheme(value ? "dark" : "light"); haptic.light(); }} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} /></View><View style={styles.settingLine}><View style={styles.settingCopy}><Text style={styles.settingTitle}>显示坐标</Text><Text style={styles.settingDetail}>在棋盘边缘显示列、行坐标</Text></View><Switch value={showCoordinates} onValueChange={(value) => { setShowCoordinates(value); haptic.light(); }} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} /></View><Text style={styles.fieldLabel}>规则说明</Text><RuleEntry icon="rule" title="围棋规则" description="完整查看棋盘、气、提子、禁入、打劫、终局与计分" onPress={() => setPage("go")} /><RuleEntry icon="info-outline" title="软件规则" description="AI 难度、局域网服务与模拟猜先流程" onPress={() => setPage("app")} /></> : <RulesPage page={page} onBack={() => setPage("settings")} />}</Sheet>;
+  const title = page === "go" ? "围棋规则" : page === "app" ? "软件规则" : page === "offline" ? "离线 AI 本地诊断" : "设置";
+  const subtitle = page === "go" ? "完整规则与本应用实际计分方式" : page === "app" ? "人机与局域网对战的使用规则" : page === "offline" ? "KataGo UINT8 ONNX · 无需网络" : "难度、显示与规则说明";
+  return <Sheet visible={visible} onClose={onClose} title={title} subtitle={subtitle}>{page === "settings" ? <><Text style={styles.fieldLabel}>AI 难度</Text><View style={styles.optionRow}>{(Object.keys(difficultyLabels) as Difficulty[]).map((level) => <Choice key={level} label={difficultyLabels[level]} selected={difficulty === level} onPress={() => { setDifficulty(level); haptic.light(); }} />)}</View><Text style={styles.settingCaption}>{difficultyDescription[difficulty]}</Text><View style={styles.settingLine}><View style={styles.settingCopy}><Text style={styles.settingTitle}>深色界面</Text><Text style={styles.settingDetail}>提高夜间使用时的文字、卡片与边框对比度</Text></View><Switch value={colorScheme === "dark"} onValueChange={(value) => { setColorScheme(value ? "dark" : "light"); haptic.light(); }} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} /></View><View style={styles.settingLine}><View style={styles.settingCopy}><Text style={styles.settingTitle}>显示坐标</Text><Text style={styles.settingDetail}>在棋盘边缘显示列、行坐标</Text></View><Switch value={showCoordinates} onValueChange={(value) => { setShowCoordinates(value); haptic.light(); }} trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} /></View><Text style={styles.fieldLabel}>规则说明</Text><RuleEntry icon="rule" title="围棋规则" description="完整查看棋盘、气、提子、禁入、打劫、终局与计分" onPress={() => setPage("go")} /><RuleEntry icon="info-outline" title="软件规则" description="AI 难度、局域网服务与模拟猜先流程" onPress={() => setPage("app")} /><Text style={styles.fieldLabel}>本地 AI 功能</Text><RuleEntry icon="memory" title="离线 AI 本地诊断" description="加载内置 KataGo UINT8 ONNX 模型并执行本地诊断" onPress={() => setPage("offline")} /></> : page === "offline" ? <OfflineAIPage onBack={() => setPage("settings")} /> : <RulesPage page={page} onBack={() => setPage("settings")} />}</Sheet>;
+}
+
+function OfflineAIPage({ onBack }: { onBack: () => void }) {
+  const { colors, styles } = useAppStyles();
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<OfflineAIDiagnostic | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const runDiagnostic = async () => {
+    setRunning(true);
+    setError(null);
+    try {
+      setResult(await ExpoGoOnnx.runEmptyBoardDiagnostic());
+      haptic.success();
+    } catch {
+      setError("模型未能完成离线推理。请确认模型资产完整，并重新打开应用后再试。");
+      haptic.error();
+    } finally {
+      setRunning(false);
+    }
+  };
+  return <><View style={styles.rulesIntro}><MaterialIcons name="memory" color={colors.primary} size={22} /><Text style={styles.rulesIntroText}>此功能在本正式版中运行内置模型，不会向服务器发送棋局或请求网络。</Text></View><View style={styles.ruleCard}><Text style={styles.ruleIndex}>ON</Text><View style={styles.ruleCopy}><Text style={styles.ruleTitle}>KataGo UINT8 ONNX</Text><Text style={styles.ruleText}>模型约 71.7 MiB；本页测试 19 路空棋盘的 policy/value 前向推理。完整 MCTS 对弈仍在校准中。</Text></View></View><Pressable accessibilityRole="button" disabled={running} onPress={runDiagnostic} style={({ pressed }) => [styles.primaryButton, styles.sheetAction, running && styles.actionButtonDisabled, pressed && !running && styles.buttonPressed]}><MaterialIcons name="play-circle-outline" color={colors.background} size={20} /><Text style={styles.primaryButtonText}>{running ? "正在离线推理…" : "运行离线模型诊断"}</Text></Pressable>{result && <View style={styles.ruleCard}><Text style={styles.ruleIndex}>OK</Text><View style={styles.ruleCopy}><Text style={styles.ruleTitle}>模型已在设备本地运行</Text><Text style={styles.ruleText}>{`${result.boardSize} 路 · policy ${result.policyEntries} 项 · 前向推理 ${result.elapsedMs.toFixed(1)} ms`}</Text><Text style={styles.ruleText}>{`价值输出：${result.value.map((value) => value.toFixed(3)).join(" / ")}`}</Text></View></View>}{error && <View style={styles.lobbyCard}><MaterialIcons name="error-outline" color={colors.error} size={22} /><View style={styles.lobbyCopy}><Text style={styles.lobbyTitle}>离线诊断失败</Text><Text style={styles.lobbyText}>{error}</Text></View></View>}<Pressable accessibilityRole="button" onPress={onBack} style={({ pressed }) => [styles.secondaryButton, pressed && styles.buttonPressed]}><MaterialIcons name="arrow-back" color={colors.foreground} size={19} /><Text style={styles.secondaryButtonText}>返回设置</Text></Pressable></>;
 }
 
 function GameSettingsModal({ visible, difficulty, setDifficulty, showCoordinates, setShowCoordinates, isLan, onClose, onLeave }: { visible: boolean; difficulty: Difficulty; setDifficulty: (value: Difficulty) => void; showCoordinates: boolean; setShowCoordinates: (value: boolean) => void; isLan: boolean; onClose: () => void; onLeave: () => void }) {
